@@ -1,5 +1,17 @@
 # [CHANGELOG](#changelog)
 
+## [3.3.0](https://github.com/mksdr/Veli/compare/v3.2.4...v3.3.0) (2026-12-01)
+
+
+### Features
+
+* support offline PWA use without caching About ([#67](https://github.com/mksdr/Veli/issues/67)) ([ab3a758](https://github.com/mksdr/Veli/commit/ab3a7585a31d60b608208f64e45c28d97e156c68))
+
+
+### Bug Fixes
+
+* **password:** group weak strength ratings and explain pattern checks ([#65](https://github.com/mksdr/Veli/issues/65)) ([23dc60f](https://github.com/mksdr/Veli/commit/23dc60f39d9cfb7fdd036e165b26603f56fd2ebe))
+
 ## v3.2.4
 
 
