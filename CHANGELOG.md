@@ -1,6 +1,6 @@
 # [CHANGELOG](#changelog)
 
-## [3.3.0](https://github.com/mksdr/Veli/compare/v3.2.4...v3.3.0) (2026-12-01)
+## v3.3.0
 
 
 ### Features
