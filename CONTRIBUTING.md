@@ -22,10 +22,12 @@ chore(deps): update development tools
 chore(master): release 3.2.4
 ```
 
-The `conventional-pr-title` check validates titles, including Dependabot and
+The `conventional-pr-title` check validates titles, including Renovate and
 release PRs. Individual branch commits do not need this format because PRs are
-squashed. Use **Squash and merge**; keep the PR title as the commit title and PR
-body as the commit body. Do not replace the title with a generic merge message.
+squashed. Use **Squash and merge**. By default, use the PR title and body as the
+squash commit title and body. For a Renovate update that needs a release, follow
+the squash commit title rules under [Dependency updates](#dependency-updates).
+Do not replace the title with a generic merge message.
 
 ## Versions and compatibility
 
@@ -41,9 +43,7 @@ BREAKING CHANGE: Explain the compatibility change and required migration here.
 ```
 
 A PR should represent one logical change. Release Please selects the largest
-required bump across merged PRs. Dependabot defaults to `chore(deps)`; change its
-PR title to `fix(deps): ...` for a dependency fix that needs a release, or add `!`
-for an application compatibility break.
+required bump across merged PRs.
 
 `package.json` is the source of the application version. The UI reads it directly.
 Do not manually bump versions or rewrite past changelog entries. Release Please
@@ -55,3 +55,20 @@ Review and merge that PR when ready to publish.
 Application versions do not change hat.sh file signatures or the encrypted file
 format. File-format compatibility changes require explicit compatibility review.
 See [Release operations](docs/releases.md) for setup and recovery.
+
+## Dependency updates
+
+Renovate opens routine update PRs on Mondays (UTC). Use the Dependency Dashboard
+issue to approve individual major updates before Renovate opens their PRs.
+Vulnerability-fix PRs can open outside that schedule without dashboard approval.
+Review and squash-merge update PRs after the required checks pass.
+
+Renovate uses `chore(deps)` for routine updates and `fix(deps)` for
+vulnerability-fix PRs. Renovate may reset a manually edited PR title. In the
+**Squash and merge** dialog, verify the final commit title before confirming.
+Use `fix(deps): ...` for a dependency fix that needs a release, or add `!`
+after the type and scope for an application compatibility break.
+
+PR checks require the Node version in `.nvmrc` to match the builder image tag
+in `Dockerfile`. For a Node major upgrade, update both files and `engines.node`
+in `package.json` together in a manual PR.

@@ -1,0 +1,58 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":approveMajorUpdates"],
+  "ignorePresets": [":semanticPrefixFixDepsChoreOthers"],
+  "enabledManagers": ["npm", "dockerfile", "github-actions", "nvm"],
+  "timezone": "Etc/UTC",
+  "schedule": ["* * * * 1"],
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "automerge": false,
+  "semanticCommits": "enabled",
+  "semanticCommitType": "chore",
+  "semanticCommitScope": "deps",
+  "dockerfile": {
+    "pinDigests": true
+  },
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "semanticCommitType": "fix"
+  },
+  "packageRules": [
+    {
+      "description": "Update the CI and Docker Node runtimes together",
+      "matchManagers": ["nvm", "dockerfile"],
+      "matchDepNames": ["node"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Node.js runtime",
+      "minimumGroupSize": 2
+    },
+    {
+      "description": "Migrate the Node major version manually with the engines range",
+      "matchManagers": ["nvm", "dockerfile"],
+      "matchDepNames": ["node"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "Change the supported Node range with the runtime migration",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["engines"],
+      "matchDepNames": ["node"],
+      "enabled": false
+    },
+    {
+      "description": "Keep the legacy libsodium 0.7.10 compatibility test oracle pinned",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["devDependencies", "overrides"],
+      "matchDepNames": ["libsodium-wrappers", "libsodium"],
+      "enabled": false
+    },
+    {
+      "description": "Update Next.js and its ESLint config together",
+      "matchManagers": ["npm"],
+      "matchDepNames": ["next", "eslint-config-next"],
+      "groupName": "Next.js"
+    }
+  ]
+}
