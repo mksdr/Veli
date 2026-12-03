@@ -26,6 +26,23 @@ jobs:
         with:
           node-version-file: '.nvmrc'
           cache: npm
+      - name: Check Node version matches Docker builder
+        if: github.event_name == 'pull_request'
+        run: |
+          node <<'NODE'
+          const { readFileSync } = require('node:fs');
+          const nvmVersion = readFileSync('.nvmrc', 'utf8').trim().replace(/^v/, '');
+          const dockerfile = readFileSync('Dockerfile', 'utf8');
+          const builder = /^FROM[ \t]+(?:--\S+[ \t]+)*node:(\d+\.\d+\.\d+)-alpine(?:@sha256:[a-f0-9]{64})?[ \t]+AS[ \t]+builder[ \t]*\r?$/im;
+          const dockerVersion = dockerfile.match(builder)?.[1];
+
+          if (!dockerVersion) {
+            throw new Error('Could not read the exact Node version from the Dockerfile builder image.');
+          }
+          if (nvmVersion !== dockerVersion) {
+            throw new Error(`Node version mismatch: .nvmrc uses ${nvmVersion}, but Dockerfile uses ${dockerVersion}.`);
+          }
+          NODE
       - run: npm ci
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high

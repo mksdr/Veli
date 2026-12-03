@@ -65,6 +65,6 @@ Renovate uses `chore(deps)` in PR titles. Change the title to `fix(deps): ...`
 for a dependency fix that needs a release, or add `!` for an application
 compatibility break.
 
-Check that the Node version in `.nvmrc` matches the Node tag in `Dockerfile`
-before merging a grouped runtime update. For a Node major upgrade, update both
-files and `engines.node` in `package.json` together in a manual PR.
+PR checks require the Node version in `.nvmrc` to match the builder image tag
+in `Dockerfile`. For a Node major upgrade, update both files and `engines.node`
+in `package.json` together in a manual PR.
