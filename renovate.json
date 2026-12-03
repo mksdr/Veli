@@ -15,7 +15,8 @@
     "pinDigests": true
   },
   "vulnerabilityAlerts": {
-    "enabled": true
+    "enabled": true,
+    "semanticCommitType": "fix"
   },
   "packageRules": [
     {
