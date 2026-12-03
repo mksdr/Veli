@@ -46,6 +46,12 @@
       "matchDepTypes": ["devDependencies", "overrides"],
       "matchDepNames": ["libsodium-wrappers", "libsodium"],
       "enabled": false
+    },
+    {
+      "description": "Update Next.js and its ESLint config together",
+      "matchManagers": ["npm"],
+      "matchDepNames": ["next", "eslint-config-next"],
+      "groupName": "Next.js"
     }
   ]
 }
