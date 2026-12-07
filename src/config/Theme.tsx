@@ -32,10 +32,10 @@ declare module "@mui/material/styles" {
 
 export interface AppearanceContextValue {
   dark: boolean;
-  toggle: () => void;
+  changeDarkMode: (enabled: boolean) => void;
 }
 
-const AppearanceContext = createContext<AppearanceContextValue>({ dark: false, toggle: () => {} });
+const AppearanceContext = createContext<AppearanceContextValue>({ dark: false, changeDarkMode: () => {} });
 export const createAppTheme = (dark = false): MuiTheme => {
   const background = dark ? "#121820" : "#f5f7fa";
   const surface = dark ? "#1c2531" : "#ffffff";
@@ -93,17 +93,17 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
   }, []);
-  const toggle = () => setDark(current => {
-    setStoredValue("darkTheme", current ? "0" : "1");
-    return !current;
-  });
+  const changeDarkMode = (enabled: boolean) => {
+    setStoredValue("darkTheme", enabled ? "1" : "0");
+    setDark(enabled);
+  };
   const theme = useMemo(() => createAppTheme(dark), [dark]);
-  return <AppearanceContext.Provider value={{ dark, toggle }}><ThemeProvider theme={theme}>
+  return <AppearanceContext.Provider value={{ dark, changeDarkMode }}><ThemeProvider theme={theme}>
     <CssBaseline />{children}
   </ThemeProvider></AppearanceContext.Provider>;
 }
 export function DarkMode() {
-  const { dark, toggle } = useContext(AppearanceContext);
-  return <FormControlLabel label={t("dark_mode")} control={<Switch checked={dark} onChange={toggle} />} />;
+  const { dark, changeDarkMode } = useContext(AppearanceContext);
+  return <FormControlLabel label={t("dark_mode")} control={<Switch checked={dark} onChange={(_, checked) => changeDarkMode(checked)} />} />;
 }
 export const DarkModeLight = DarkMode;

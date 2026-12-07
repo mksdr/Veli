@@ -57,19 +57,17 @@ const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) 
 
   const [largeFile, setLargeFile] = useState(false);
 
-  const [Password, setPassword] = useState<string | undefined>();
+  const [enteredPassword, setEnteredPassword] = useState<string | undefined>();
 
-  const [PublicKey, setPublicKey] = useState<string | undefined>();
+  const [enteredPublicKey, setEnteredPublicKey] = useState<string | undefined>();
 
-  const [PrivateKey, setPrivateKey] = useState<string | undefined>();
+  const [enteredPrivateKey, setEnteredPrivateKey] = useState<string | undefined>();
 
   const [wrongPublicKey, setWrongPublicKey] = useState(false);
 
   const [wrongPrivateKey, setWrongPrivateKey] = useState(false);
 
-  const [keysError, setKeysError] = useState(false);
-
-  const [keysErrorMessage, setKeysErrorMessage] = useState<string | undefined>();
+  const [keysErrorMessage, setKeysErrorMessage] = useState<string | null>(null);
 
   const [shortPasswordError, setShortPasswordError] = useState(false);
 
@@ -98,15 +96,15 @@ const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) 
     setActiveStep((prevActiveStep) => prevActiveStep - 1);
     setWrongPublicKey(false);
     setWrongPrivateKey(false);
-    setKeysError(false);
+    setKeysErrorMessage(null);
     setShortPasswordError(false);
   };
 
-  const handleRadioChange = (method: EncryptionMethod) => {
+  const handleMethodChange = (method: EncryptionMethod) => {
     setEncryptionMethod(method);
     setWrongPublicKey(false);
     setWrongPrivateKey(false);
-    setKeysError(false);
+    setKeysErrorMessage(null);
     setShortPasswordError(false);
   };
 
@@ -119,13 +117,13 @@ const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) 
     limitedHeader = null;
     setActiveStep(0);
     setSelectedFile(undefined);
-    setPassword(undefined);
+    setEnteredPassword(undefined);
     setIsEncrypting(false);
-    setPublicKey(undefined);
-    setPrivateKey(undefined);
+    setEnteredPublicKey(undefined);
+    setEnteredPrivateKey(undefined);
     setWrongPublicKey(false);
     setWrongPrivateKey(false);
-    setKeysError(false);
+    setKeysErrorMessage(null);
     setShortPasswordError(false);
     setShareableLink(undefined);
     setPkAlert(false);
@@ -139,7 +137,7 @@ const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) 
 
   const handleMethodStep = () => {
     if (encryptionMethod === "secretKey") {
-      if (Password && Password.length >= 12) {
+      if (enteredPassword && enteredPassword.length >= 12) {
         setActiveStep(2);
       } else {
         setShortPasswordError(true);
@@ -148,15 +146,15 @@ const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) 
 
     if (encryptionMethod === "publicKey") {
       const mode: "test" | "derive" = "test";
-      const privateKey = PrivateKey;
-      const publicKey = PublicKey;
+      const privateKey = enteredPrivateKey;
+      const publicKey = enteredPublicKey;
       encKeyPair(privateKey, publicKey, mode);
     }
   };
 
   const generatedPassword = async (kind: PasswordGenerationKind) => {
     const generated = await (kind === "words" ? generatePassPhrase() : generatePassword());
-    setPassword(generated);
+    setEnteredPassword(generated);
     setShortPasswordError(false);
   };
 
@@ -176,22 +174,21 @@ const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) 
 
   const handlePasswordInput = (selectedPassword: string) => {
     setShortPasswordError(false);
-    setPassword(selectedPassword);
+    setEnteredPassword(selectedPassword);
   };
 
   const handlePublicKeyInput = (selectedKey: string) => {
-    setPublicKey(selectedKey);
+    setEnteredPublicKey(selectedKey);
     setWrongPublicKey(false);
   };
 
   const handlePrivateKeyInput = (selectedKey: string) => {
-    setPrivateKey(selectedKey);
+    setEnteredPrivateKey(selectedKey);
     setWrongPrivateKey(false);
   };
 
   const encKeyPair = async (csk: string | undefined, spk: string | undefined, mode: "test" | "derive") => {
     if (!csk || !spk) {
-      setKeysError(true);
       setKeysErrorMessage(t("invalid_keys_input"));
       return;
     }
@@ -204,7 +201,6 @@ const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) 
       );
       if (csk === spk || spk === computed) {
         //wrong keypair
-        setKeysError(true);
         setKeysErrorMessage(t("invalid_key_pair"));
         return;
       }
@@ -244,12 +240,10 @@ const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) 
         }
       } else {
         //wrong keypair
-        setKeysError(true);
         setKeysErrorMessage(t("invalid_key_pair"));
         return;
       }
     } catch {
-      setKeysError(true);
       setKeysErrorMessage(t("invalid_keys_input"));
       return;
     }
@@ -267,11 +261,11 @@ const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) 
       // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
       limitedHeader = null;
       if (encryptionMethod === "secretKey") {
-        if (!Password) throw new Error("Missing password");
-        await limitedEncKeyGenerator(Password);
+        if (!enteredPassword) throw new Error("Missing password");
+        await limitedEncKeyGenerator(enteredPassword);
       } else {
-        if (!PrivateKey || !PublicKey) throw new Error("Missing keys");
-        await encKeyPair(PrivateKey, PublicKey, "derive");
+        if (!enteredPrivateKey || !enteredPublicKey) throw new Error("Missing keys");
+        await encKeyPair(enteredPrivateKey, enteredPublicKey, "derive");
       }
       if (!limitedState || !limitedHeader || (encryptionMethod === "secretKey" && !limitedSalt) || !selectedFile) {
         throw new Error("Invalid keys");
@@ -428,8 +422,8 @@ const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) 
   };
 
   const createShareableLink = async () => {
-    if (!PrivateKey) throw new Error("Missing private key");
-    const pk = await computePublicKey(PrivateKey);
+    if (!enteredPrivateKey) throw new Error("Missing private key");
+    const pk = await computePublicKey(enteredPrivateKey);
     const link = window.location.origin + "/?tab=decryption&publicKey=" + encodeURIComponent(pk);
     setShareableLink(link);
   };
@@ -438,7 +432,7 @@ const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) 
     const queryPublicKey = Array.isArray(query.publicKey) ? query.publicKey[0] : query.publicKey;
     if (query.tab === "encryption" && queryPublicKey) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Apply public-key invitations from the router after hydration, preserving editable credential state.
-      setPublicKey(queryPublicKey);
+      setEnteredPublicKey(queryPublicKey);
       setPkAlert(true);
       setEncryptionMethod("publicKey");
     }
@@ -447,14 +441,14 @@ const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) 
   return <FileWorkflow
     direction="encrypt" active={active} step={activeStep} done={activeStep === 3} buffered
     files={selectedFile ? [selectedFile] : []} onFiles={selected => handleLimitedFileInput(selected[0])} onRemove={() => setSelectedFile(undefined)} onFileContinue={handleNext}
-    method={encryptionMethod} password={Password} onPassword={handlePasswordInput}
-    publicKey={PublicKey} privateKey={PrivateKey} onPublicKey={handlePublicKeyInput} onPrivateKey={handlePrivateKeyInput}
-    publicKeyError={wrongPublicKey} privateKeyError={wrongPrivateKey} keysError={keysError ? keysErrorMessage : null}
+    method={encryptionMethod} password={enteredPassword} onPassword={handlePasswordInput}
+    publicKey={enteredPublicKey} privateKey={enteredPrivateKey} onPublicKey={handlePublicKeyInput} onPrivateKey={handlePrivateKeyInput}
+    publicKeyError={wrongPublicKey} privateKeyError={wrongPrivateKey} keysError={keysErrorMessage}
     passwordError={shortPasswordError} fileError={largeFile ? t("choose_file_1gb") : null} operationError={operationError}
     checking={false} testing={false} processing={isEncrypting}
     onCredentialContinue={handleMethodStep} onBack={handleBack} onReset={handleReset}
     rootProps={getRootProps()} isDragActive={isDragActive} publicKeyNotice={pkAlert}
-    onMethod={handleRadioChange} onGenerate={generatedPassword} shareableLink={shareableLink} onCreateLink={createShareableLink}
+    onMethod={handleMethodChange} onGenerate={generatedPassword} shareableLink={shareableLink} onCreateLink={createShareableLink}
     onExecute={handleEncryptionRequest} onDownload={handleEncryptedFileDownload}
   />;
 };

@@ -45,21 +45,19 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
 
   const [largeFile, setLargeFile] = useState(false);
 
-  const [Password, setPassword] = useState<string | undefined>();
+  const [enteredPassword, setEnteredPassword] = useState<string | undefined>();
 
   const [decryptionMethod, setDecryptionMethod] = useState<EncryptionMethod>("secretKey");
 
-  const [PublicKey, setPublicKey] = useState<string | undefined>();
+  const [enteredPublicKey, setEnteredPublicKey] = useState<string | undefined>();
 
-  const [PrivateKey, setPrivateKey] = useState<string | undefined>();
+  const [enteredPrivateKey, setEnteredPrivateKey] = useState<string | undefined>();
 
   const [wrongPublicKey, setWrongPublicKey] = useState(false);
 
   const [wrongPrivateKey, setWrongPrivateKey] = useState(false);
 
-  const [keysError, setKeysError] = useState(false);
-
-  const [keysErrorMessage, setKeysErrorMessage] = useState<string | undefined>();
+  const [keysErrorMessage, setKeysErrorMessage] = useState<string | null>(null);
 
   const [isCheckingFile, setIsCheckingFile] = useState(false);
 
@@ -95,7 +93,7 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
     setWrongPassword(false);
     setWrongPublicKey(false);
     setWrongPrivateKey(false);
-    setKeysError(false);
+    setKeysErrorMessage(null);
     setIsTestingKeys(false);
     setIsTestingPassword(false);
     setIsDecrypting(false);
@@ -109,15 +107,15 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
     setIsDecrypting(false);
     setActiveStep(0);
     setSelectedFile(undefined);
-    setPassword(undefined);
+    setEnteredPassword(undefined);
     setWrongPassword(false);
     setbadFile(false);
     setOldVersion(false);
-    setPublicKey(undefined);
-    setPrivateKey(undefined);
+    setEnteredPublicKey(undefined);
+    setEnteredPrivateKey(undefined);
     setWrongPublicKey(false);
     setWrongPrivateKey(false);
-    setKeysError(false);
+    setKeysErrorMessage(null);
     setPkAlert(false);
     file = null;
     decRx = null;
@@ -181,17 +179,17 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
   };
 
   const handlePasswordInput = (selectedPassword: string) => {
-    setPassword(selectedPassword);
+    setEnteredPassword(selectedPassword);
     setWrongPassword(false);
   };
 
   const handlePublicKeyInput = (selectedKey: string) => {
-    setPublicKey(selectedKey);
+    setEnteredPublicKey(selectedKey);
     setWrongPublicKey(false);
   };
 
   const handlePrivateKeyInput = (selectedKey: string) => {
-    setPrivateKey(selectedKey);
+    setEnteredPrivateKey(selectedKey);
     setWrongPrivateKey(false);
   };
 
@@ -226,7 +224,6 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
       }
       handleOperationError();
     } catch {
-      setKeysError(true);
       setKeysErrorMessage(t("invalid_keys_input"));
       setIsTestingKeys(false);
     }
@@ -238,7 +235,7 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
     const sodium = _sodium;
 
     if (decryptionMethod === "secretKey") {
-      if (!selectedFile || !Password) {
+      if (!selectedFile || !enteredPassword) {
         handleOperationError();
         return;
       }
@@ -246,7 +243,7 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
 
       // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
       file = selectedFile;
-      const limitedTestPassword = Password;
+      const limitedTestPassword = enteredPassword;
 
       Promise.all([
         file.slice(11, 27).arrayBuffer(), //salt
@@ -311,11 +308,10 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
         return;
       }
       // requestDecKeyPair()
-      setKeysError(false);
+      setKeysErrorMessage(null);
       setWrongPrivateKey(false);
       setWrongPublicKey(false);
-      if (!PrivateKey || !PublicKey) {
-        setKeysError(true);
+      if (!enteredPrivateKey || !enteredPublicKey) {
         setKeysErrorMessage(t("invalid_keys_input"));
         return;
       }
@@ -323,8 +319,8 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
 
       // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
       file = selectedFile;
-      const ssk = PrivateKey;
-      const cpk = PublicKey;
+      const ssk = enteredPrivateKey;
+      const cpk = enteredPublicKey;
 
       Promise.all([
         file.slice(11, 35).arrayBuffer(), //header
@@ -346,7 +342,6 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
             sodium.crypto_scalarmult_base(sodium.from_base64(ssk)),
           );
           if (ssk === cpk || cpk === computed) {
-            setKeysError(true);
             setKeysErrorMessage(t("invalid_key_pair"));
             setIsTestingKeys(false);
             return;
@@ -409,7 +404,6 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
             }
           }
         } catch {
-          setKeysError(true);
           setKeysErrorMessage(t("invalid_keys_input"));
           setIsTestingKeys(false);
         }
@@ -494,7 +488,7 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
     const queryPublicKey = Array.isArray(query.publicKey) ? query.publicKey[0] : query.publicKey;
     if (query.tab === "decryption" && queryPublicKey) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Apply public-key invitations from the router after hydration, preserving editable credential state.
-      setPublicKey(queryPublicKey);
+      setEnteredPublicKey(queryPublicKey);
       setPkAlert(true);
       setDecryptionMethod("publicKey");
     }
@@ -502,9 +496,9 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
   return <FileWorkflow
     direction="decrypt" active={active} step={activeStep} done={activeStep === 2} buffered
     files={selectedFile ? [selectedFile] : []} onFiles={selected => handleLimitedFileInput(selected[0])} onRemove={removeFile} onFileContinue={checkFile}
-    method={decryptionMethod} password={Password} onPassword={handlePasswordInput}
-    publicKey={PublicKey} privateKey={PrivateKey} onPublicKey={handlePublicKeyInput} onPrivateKey={handlePrivateKeyInput}
-    publicKeyError={wrongPublicKey} privateKeyError={wrongPrivateKey} keysError={keysError ? keysErrorMessage : null}
+    method={decryptionMethod} password={enteredPassword} onPassword={handlePasswordInput}
+    publicKey={enteredPublicKey} privateKey={enteredPrivateKey} onPublicKey={handlePublicKeyInput} onPrivateKey={handlePrivateKeyInput}
+    publicKeyError={wrongPublicKey} privateKeyError={wrongPrivateKey} keysError={keysErrorMessage}
     passwordError={wrongPassword} fileError={largeFile ? t("choose_file_1gb") : badFile ? t("file_not_encrypted_corrupted") : oldVersion ? t("old_version") : null} operationError={operationError}
     checking={isCheckingFile} testing={isTestingPassword || isTestingKeys} processing={isDecrypting}
     onCredentialContinue={testLimitedDecryption} onBack={handleBack} onReset={handleReset}

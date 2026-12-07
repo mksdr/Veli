@@ -84,6 +84,14 @@ test("going back keeps input, validates short passwords, and exposes one keyboar
   await page.keyboard.press("Enter");
   await expect(page.getByLabel(/^Recipient's Public Key\s*\*?$/)).toBeVisible();
   await expect(page.getByLabel(/^Private key\s*\*?$/)).toBeVisible();
+  await page.getByPlaceholder("Enter recipient's public key").fill("invalid!");
+  await page.getByPlaceholder("Enter your private key").fill("invalid!");
+  await page.getByRole("button", { name: "Review encryption", exact: true }).click();
+  const keyError = page.getByRole("alert").filter({ hasText: "Could not use these keys. Check both complete keys, then try again." });
+  await expect(keyError).toBeVisible();
+  await page.getByRole("button", { name: "Use a password instead", exact: true }).click();
+  await expect(keyError).toBeHidden();
+  await expect(page.getByLabel(/^Password\s*\*?$/)).toHaveValue("Long-enough-password-123!");
 });
 
 test("public-key invitation preserves base64 symbols", async ({ page }) => {
@@ -166,7 +174,9 @@ test("stalled streaming can be cancelled without allowing tab or language change
   await expect(page.getByRole("combobox", { name: "Language", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Stop processing", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Stop processing", exact: true }).click();
+  const cancelDialog = page.getByRole("dialog", { name: "Stop processing this file?", exact: true });
+  await expect(cancelDialog).toHaveAccessibleDescription("This will stop the current download. Delete any incomplete file before trying again.");
+  await cancelDialog.getByRole("button", { name: "Stop processing", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Which files would you like to protect?", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Decrypt files", exact: true })).toBeEnabled();
   await expect(page.getByRole("heading", { name: "Your files are encrypted", exact: true })).toBeHidden();

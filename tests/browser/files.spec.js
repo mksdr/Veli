@@ -172,8 +172,14 @@ test("large file metadata does not read the entire file for hashing", async ({ p
     input.files = transfer.files;
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await page.getByRole("button", { name: "File information: large.bin", exact: true }).click();
-  await expect(page.getByText("Hashes are calculated only for files up to 32 MiB to limit memory use.")).toBeVisible();
+  const fileDetails = page.getByRole("button", { name: "File information: large.bin", exact: true });
+  await fileDetails.focus();
+  await page.keyboard.press("Enter");
+  const fileDialog = page.getByRole("dialog", { name: "File Info", exact: true });
+  await expect(fileDialog.getByText("Hashes are calculated only for files up to 32 MiB to limit memory use.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(fileDialog).toBeHidden();
+  await expect(fileDetails).toBeFocused();
 });
 
 test("Firefox streams files in a normal persistent profile", async ({ browserName, playwright }) => {
