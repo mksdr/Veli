@@ -99,6 +99,44 @@ test("public-key file round trip", async ({ page }) => {
   expect(await contents(await download)).toEqual(plaintext);
 });
 
+for (const mode of ["buffered", "streaming"]) {
+  test(`rechecking corrected public keys clears the previous error in ${mode} mode`, async ({ page, browserName }) => {
+    const buffered = mode === "buffered";
+    test.skip(!buffered && browserName === "webkit", "WebKit uses buffered file processing");
+    if (buffered) {
+      await page.addInitScript(() => {
+        ServiceWorkerContainer.prototype.register = async () => {
+          throw new DOMException("Registration denied", "SecurityError");
+        };
+      });
+    }
+    await page.goto("/");
+    const panel = page.locator("#simple-tabpanel-0");
+    await expect(panel.locator("#enc-file")).toHaveJSProperty("multiple", !buffered);
+    await selectFile(panel, { name: "key-retry.txt", mimeType: "text/plain", buffer: plaintext });
+    await panel.getByRole("button", { name: "Set a password", exact: true }).click();
+    await panel.getByRole("button", { name: "Use public keys · Advanced", exact: true }).click();
+
+    const publicKey = panel.getByPlaceholder("Enter recipient's public key");
+    const privateKey = panel.getByPlaceholder("Enter your private key");
+    const review = panel.getByRole("button", { name: "Review encryption", exact: true });
+    const keyError = panel.getByRole("alert").filter({ hasText: "Could not use these keys. Check both complete keys, then try again." });
+    await publicKey.fill("invalid!");
+    await privateKey.fill("invalid!");
+    await review.click();
+    await expect(keyError).toBeVisible();
+
+    await sodium.ready;
+    const sender = sodium.crypto_kx_keypair();
+    const recipient = sodium.crypto_kx_keypair();
+    await publicKey.fill(sodium.to_base64(recipient.publicKey));
+    await privateKey.fill(sodium.to_base64(sender.privateKey));
+    await review.click();
+    await expect(panel.getByRole("heading", { name: "Ready to protect your files?", exact: true })).toBeVisible();
+    await expect(keyError).toBeHidden();
+  });
+}
+
 for (const mode of ["password", "public-key"]) {
   test(`decrypts a legacy 0.7.10 ${mode} file`, async ({ page }) => {
     await sodium.ready;

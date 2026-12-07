@@ -184,6 +184,7 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
     }
 
     if (encryptionMethodState === "publicKey") {
+      setKeysErrorMessage(null);
       setIsTestingKeys(true);
       navigator.serviceWorker.ready.then((reg) => {
         const mode = "test";

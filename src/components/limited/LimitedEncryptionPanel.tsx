@@ -188,6 +188,7 @@ const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) 
   };
 
   const encKeyPair = async (csk: string | undefined, spk: string | undefined, mode: "test" | "derive") => {
+    setKeysErrorMessage(null);
     if (!csk || !spk) {
       setKeysErrorMessage(t("invalid_keys_input"));
       return;
