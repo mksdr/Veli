@@ -48,7 +48,7 @@
   },
   "overrides": {
     "next": {
-      "postcss": "8.5.29"
+      "postcss": "8.5.34"
     },
     "libsodium-wrappers": {
       "libsodium": "0.7.10"
