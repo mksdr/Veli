@@ -1,6 +1,4 @@
-'use client';
-
-import React, { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -15,11 +13,11 @@ import { getTranslations as t } from '../../locales';
 
 export interface FileInfoDialogProps {
   file: File | null;
-  display: boolean;
   onClose: () => void;
 }
 
-const FileInfoDialog = ({ file, display, onClose }: FileInfoDialogProps) => {
+const FileInfoDialog = ({ file, onClose }: FileInfoDialogProps) => {
+  const titleId = useId();
   const [fileInfo, setFileInfo] = useState<FileInfo | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
@@ -29,7 +27,7 @@ const FileInfoDialog = ({ file, display, onClose }: FileInfoDialogProps) => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear stale metadata before starting an asynchronous read of the newly selected browser File.
     setFileInfo(null);
     setError(false);
-    if (display && file) {
+    if (file) {
       setLoading(true);
       FileUtils.getFileInfo(file)
         .then(info => { if (active) setFileInfo(info); })
@@ -39,11 +37,11 @@ const FileInfoDialog = ({ file, display, onClose }: FileInfoDialogProps) => {
       setLoading(false);
     }
     return () => { active = false; };
-  }, [file, display]);
+  }, [file]);
 
   return (
-    <Dialog aria-labelledby="file-info-title" open={display} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle id="file-info-title">{t('fi_file_info')}</DialogTitle>
+    <Dialog aria-labelledby={titleId} open={file !== null} onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle id={titleId}>{t('fi_file_info')}</DialogTitle>
       <DialogContent sx={{ overflowWrap: "anywhere" }}>
         {loading ? (
           <CircularProgress />

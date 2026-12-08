@@ -70,24 +70,22 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
 
   const [activeStep, setActiveStep] = useState(0);
 
-  const [Files, setFiles] = useState<File[]>([]);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
 
-  const [currFileState, setCurrFileState] = useState(0);
+  const [currentFileIndex, setCurrentFileIndex] = useState(0);
 
 
-  const [Password, setPassword] = useState<string | undefined>();
+  const [enteredPassword, setEnteredPassword] = useState<string | undefined>();
 
-  const [PublicKey, setPublicKey] = useState<string | undefined>();
+  const [enteredPublicKey, setEnteredPublicKey] = useState<string | undefined>();
 
-  const [PrivateKey, setPrivateKey] = useState<string | undefined>();
+  const [enteredPrivateKey, setEnteredPrivateKey] = useState<string | undefined>();
 
   const [wrongPublicKey, setWrongPublicKey] = useState(false);
 
   const [wrongPrivateKey, setWrongPrivateKey] = useState(false);
 
-  const [keysError, setKeysError] = useState(false);
-
-  const [keysErrorMessage, setKeysErrorMessage] = useState<string | undefined>();
+  const [keysErrorMessage, setKeysErrorMessage] = useState<string | null>(null);
 
   const [shortPasswordError, setShortPasswordError] = useState(false);
 
@@ -118,15 +116,15 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
     setActiveStep((prevActiveStep) => prevActiveStep - 1);
     setWrongPublicKey(false);
     setWrongPrivateKey(false);
-    setKeysError(false);
+    setKeysErrorMessage(null);
     setShortPasswordError(false);
   };
 
-  const handleRadioChange = (method: EncryptionMethod) => {
+  const handleMethodChange = (method: EncryptionMethod) => {
     setEncryptionMethod(method);
     setWrongPublicKey(false);
     setWrongPrivateKey(false);
-    setKeysError(false);
+    setKeysErrorMessage(null);
     setShortPasswordError(false);
     encryptionMethodState = method;
   };
@@ -139,17 +137,17 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
     // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
     password = null;
     setActiveStep(0);
-    setFiles([]);
-    setPassword(undefined);
-    setPublicKey(undefined);
-    setPrivateKey(undefined);
+    setSelectedFiles([]);
+    setEnteredPassword(undefined);
+    setEnteredPublicKey(undefined);
+    setEnteredPrivateKey(undefined);
     // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
     privateKey = null;
     // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
     publicKey = null;
     setWrongPublicKey(false);
     setWrongPrivateKey(false);
-    setKeysError(false);
+    setKeysErrorMessage(null);
     setShortPasswordError(false);
     setIsDownloading(false);
     setShareableLink(undefined);
@@ -168,17 +166,17 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
 
   const resetCurrFile = () => {
     currFile = 0;
-    setCurrFileState(currFile);
+    setCurrentFileIndex(currFile);
   };
 
   const updateCurrFile = () => {
     currFile += 1;
-    setCurrFileState(currFile);
+    setCurrentFileIndex(currFile);
   };
 
   const handleMethodStep = () => {
     if (encryptionMethodState === "secretKey") {
-      if (Password && Password.length >= 12) {
+      if (enteredPassword && enteredPassword.length >= 12) {
         setActiveStep(2);
       } else {
         setShortPasswordError(true);
@@ -186,6 +184,7 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
     }
 
     if (encryptionMethodState === "publicKey") {
+      setKeysErrorMessage(null);
       setIsTestingKeys(true);
       navigator.serviceWorker.ready.then((reg) => {
         const mode = "test";
@@ -203,45 +202,45 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
   const generatedPassword = async (kind: PasswordGenerationKind) => {
     const generated = await (kind === "words" ? generatePassPhrase() : generatePassword());
     password = generated;
-    setPassword(generated);
+    setEnteredPassword(generated);
     setShortPasswordError(false);
   };
 
-  const handleFilesInput = (selectedFiles: File[]) => {
-    selectedFiles = Array.from(selectedFiles);
+  const handleFilesInput = (addedFiles: File[]) => {
+    addedFiles = Array.from(addedFiles);
     if (files.length > 0) {
-      files = files.concat(selectedFiles);
+      files = files.concat(addedFiles);
       files = files.filter(
         (thing, idx, self) =>
           idx ===
           self.findIndex((t) => t.name === thing.name && t.size === thing.size)
       );
     } else {
-      files = selectedFiles;
+      files = addedFiles;
     }
-    setFiles(files);
+    setSelectedFiles(files);
   };
 
   const updateFilesInput = (fileIndex: number) => {
     files = [...files.slice(0, fileIndex), ...files.slice(fileIndex + 1)];
-    setFiles(files);
+    setSelectedFiles(files);
   };
 
 
   const handlePasswordInput = (selectedPassword: string) => {
     setShortPasswordError(false);
     password = selectedPassword;
-    setPassword(selectedPassword);
+    setEnteredPassword(selectedPassword);
   };
 
   const handlePublicKeyInput = (selectedKey: string) => {
-    setPublicKey(selectedKey);
+    setEnteredPublicKey(selectedKey);
     publicKey = selectedKey;
     setWrongPublicKey(false);
   };
 
   const handlePrivateKeyInput = (selectedKey: string) => {
-    setPrivateKey(selectedKey);
+    setEnteredPrivateKey(selectedKey);
     privateKey = selectedKey;
     setWrongPrivateKey(false);
   };
@@ -250,7 +249,7 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
     setIsDownloading(true);
     resetCurrFile();
     // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
-    numberOfFiles = Files.length;
+    numberOfFiles = selectedFiles.length;
     prepareFile();
   };
 
@@ -367,8 +366,8 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
   };
 
   const createShareableLink = async () => {
-    if (!PrivateKey) throw new Error("Missing private key");
-    const pk = await computePublicKey(PrivateKey);
+    if (!enteredPrivateKey) throw new Error("Missing private key");
+    const pk = await computePublicKey(enteredPrivateKey);
     const link = window.location.origin + "/?tab=decryption&publicKey=" + encodeURIComponent(pk);
     setShareableLink(link);
   };
@@ -391,7 +390,7 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
     const queryPublicKey = Array.isArray(query.publicKey) ? query.publicKey[0] : query.publicKey;
     if (query.tab === "encryption" && queryPublicKey) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Apply public-key invitations from the router after hydration, preserving editable credential state.
-      setPublicKey(queryPublicKey);
+      setEnteredPublicKey(queryPublicKey);
       publicKey = queryPublicKey;
       setPkAlert(true);
       setEncryptionMethod("publicKey");
@@ -422,12 +421,10 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
           break;
 
         case "wrongKeyPair":
-          setKeysError(true);
           setKeysErrorMessage(t("invalid_key_pair"));
           break;
 
         case "wrongKeyInput":
-          setKeysError(true);
           setKeysErrorMessage(t("invalid_keys_input"));
           break;
 
@@ -487,15 +484,15 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
   }, []);
   return <FileWorkflow
     direction="encrypt" active={active} step={activeStep} done={activeStep === 3}
-    files={Files} onFiles={handleFilesInput} onRemove={updateFilesInput} onFileContinue={handleNext}
-    method={encryptionMethod} password={Password} onPassword={handlePasswordInput}
-    publicKey={PublicKey} privateKey={PrivateKey} onPublicKey={handlePublicKeyInput} onPrivateKey={handlePrivateKeyInput}
-    publicKeyError={wrongPublicKey} privateKeyError={wrongPrivateKey} keysError={keysError ? keysErrorMessage : null}
+    files={selectedFiles} onFiles={handleFilesInput} onRemove={updateFilesInput} onFileContinue={handleNext}
+    method={encryptionMethod} password={enteredPassword} onPassword={handlePasswordInput}
+    publicKey={enteredPublicKey} privateKey={enteredPrivateKey} onPublicKey={handlePublicKeyInput} onPrivateKey={handlePrivateKeyInput}
+    publicKeyError={wrongPublicKey} privateKeyError={wrongPrivateKey} keysError={keysErrorMessage}
     passwordError={shortPasswordError} fileError={null} operationError={operationError} errorFile={errorFile}
-    checking={false} testing={isTestingKeys} processing={isDownloading} currentFile={currFileState}
+    checking={false} testing={isTestingKeys} processing={isDownloading} currentFile={currentFileIndex}
     onCredentialContinue={handleMethodStep} onBack={handleBack} onReset={handleReset}
     rootProps={getRootProps()} isDragActive={isDragActive} publicKeyNotice={pkAlert}
-    onMethod={handleRadioChange} onGenerate={generatedPassword} shareableLink={shareableLink} onCreateLink={createShareableLink}
+    onMethod={handleMethodChange} onGenerate={generatedPassword} shareableLink={shareableLink} onCreateLink={createShareableLink}
     onExecute={handleEncryptedFilesDownload} onCancel={handleReset}
   />;
 }
