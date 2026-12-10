@@ -44,7 +44,7 @@ The libsodium library is used for all cryptographic algorithms. [Technical detai
 
 ---
 
-Use Node.js 26 LTS (26.13.1), as pinned in `.nvmrc`. With nvm installed, clone the current Veli repository and install the locked dependencies:
+Use Node.js 26 LTS (26.15.0), as pinned in `.nvmrc`. With nvm installed, clone the current Veli repository and install the locked dependencies:
 
 ```bash
 git clone https://github.com/mksdr/Veli.git Veli
