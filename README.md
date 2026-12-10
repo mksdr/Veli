@@ -54,7 +54,7 @@ channel. Veli does not transfer files or credentials for you.
 
 ## Development and self-hosting
 
-Use Node.js 26 LTS (26.13.1), as pinned in `.nvmrc`. With nvm installed:
+Use Node.js 26 LTS (26.15.0), as pinned in `.nvmrc`. With nvm installed:
 
 ```sh
 git clone https://github.com/mksdr/Veli.git Veli
