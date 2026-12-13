@@ -1,5 +1,12 @@
 # [CHANGELOG](#changelog)
 
+## v3.3.1
+
+
+### Bug Fixes
+
+* **deps:** update Node.js to 26.15.0 ([#89](https://github.com/mksdr/Veli/issues/89)) ([a786e09](https://github.com/mksdr/Veli/commit/a786e091dca6fe56481937137134560957c50249))
+
 ## v3.3.0
 
 
