@@ -31,7 +31,7 @@ jobs:
           permission-issues: write
       - name: Update release PR or publish merged release
         id: release
-        uses: googleapis/release-please-action@8b8fd2cc23b2e18957157a9d923d75aa0c6f6ad5 # v4
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           token: ${{ steps.app.outputs.token }}
           target-branch: master
