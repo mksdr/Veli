@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { selectFile } = require("../helpers/browserFiles");
+const { isPassphrase, selectFile } = require("../helpers/browserFiles");
 const sample = { name: "계약서-한글-and-a-very-long-filename-for-mobile-layout.txt", mimeType: "text/plain", buffer: Buffer.from("UX file fixture") };
 
 async function choose(page) {
@@ -62,7 +62,7 @@ test("generated word password and clipboard denial offer a usable manual fallbac
   const input = page.getByLabel(/^Password\s*\*?$/);
   await expect(input).not.toHaveValue("");
   const password = await input.inputValue();
-  expect(password.split("-")).toHaveLength(5);
+  expect(isPassphrase(password)).toBe(true);
   await page.getByRole("button", { name: "Copy Password", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByLabel("Copy Password", { exact: true })).toHaveValue(password);

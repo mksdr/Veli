@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { participants } = require('../helpers/pqc');
 const { staticServer } = require('../helpers/staticServer');
-const { selectFile, contents, encrypt, decrypt, password, plaintext } = require('../helpers/browserFiles');
+const { isPassphrase, selectFile, contents, encrypt, decrypt, password, plaintext } = require('../helpers/browserFiles');
 
 // Firefox automation's ephemeral profiles bypass worker control on navigation.
 const test = base.extend({
@@ -508,7 +508,8 @@ test('offline password generation, Korean, and dark mode survive reload', async 
   await page.getByRole('option', { name: 'Memorable words', exact: true }).click();
   await expect(page.getByRole('listbox', { includeHidden: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Create a password', exact: true }).click();
-  expect((await page.locator('#encrypt-password').inputValue()).split('-')).toHaveLength(5);
+  await expect(page.locator('#encrypt-password')).not.toHaveValue('');
+  expect(isPassphrase(await page.locator('#encrypt-password').inputValue())).toBe(true);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Dark Mode', exact: true }).check();
   await page.getByRole('combobox', { name: 'Language', exact: true }).click();
