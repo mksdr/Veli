@@ -4,6 +4,7 @@ const sodium = require("libsodium-wrappers-sumo");
 const { encryptLegacy, decryptLegacy } = require("../helpers/legacyCrypto");
 const plaintext = Buffer.from("Veli browser round trip: 한글 🔐\n");
 
+const { participants } = require("../helpers/pqc");
 const { selectFile, contents, encrypt, decrypt, password } = require("../helpers/browserFiles");
 
 for (const path of ["/", "/headless/"]) {
@@ -81,17 +82,17 @@ test("blocked storage still loads and encrypts", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("public-key file round trip", async ({ page }) => {
-  await sodium.ready;
-  const sender = sodium.crypto_kx_keypair(), receiver = sodium.crypto_kx_keypair();
-  const encrypted = await encrypt(page, "/", {
-    publicKey: sodium.to_base64(receiver.publicKey), privateKey: sodium.to_base64(sender.privateKey),
-  });
-  expect(encrypted.subarray(0, 11).toString()).toBe("hTWKbfoikeg");
-  expect(await decryptLegacy(encrypted, password, { sender, receiver })).toEqual(plaintext);
-  const panel = await decrypt(page, encrypted, "/", {
-    publicKey: sodium.to_base64(sender.publicKey), privateKey: sodium.to_base64(receiver.privateKey),
-  });
+test("signed PQC file round trip", async ({ page, browserName }) => {
+  const { encKeys, decKeys } = await participants();
+  const encrypted = await encrypt(page, "/", encKeys, { streaming: browserName === "chromium" });
+  expect(encrypted.subarray(0, 11).toString()).toBe("Veli-PQC-01");
+  expect(encrypted.length).toBe(1155 + plaintext.length + 17 + 3309);
+  await expect(page.getByRole("heading", { name: "Your files are encrypted", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Share your public key", exact: true }).click();
+  const keyDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download Public Key", exact: true }).click();
+  expect((await contents(await keyDownload)).toString()).toBe(decKeys.publicKey);
+  const panel = await decrypt(page, encrypted, "/", decKeys);
   const download = page.waitForEvent("download");
   const streamButton = panel.getByRole("button", { name: "Decrypt & download", exact: true });
   if (await streamButton.isVisible()) await streamButton.click();
@@ -120,17 +121,16 @@ for (const mode of ["buffered", "streaming"]) {
     const publicKey = panel.getByPlaceholder("Enter recipient's public key");
     const privateKey = panel.getByPlaceholder("Enter your private key");
     const review = panel.getByRole("button", { name: "Review encryption", exact: true });
-    const keyError = panel.getByRole("alert").filter({ hasText: "Could not use these keys. Check both complete keys, then try again." });
+    const keyError = panel.getByRole("alert").filter({ hasText: "Could not verify the keys or file." });
     await publicKey.fill("invalid!");
     await privateKey.fill("invalid!");
     await review.click();
     await expect(keyError).toBeVisible();
 
     await sodium.ready;
-    const sender = sodium.crypto_kx_keypair();
-    const recipient = sodium.crypto_kx_keypair();
-    await publicKey.fill(sodium.to_base64(recipient.publicKey));
-    await privateKey.fill(sodium.to_base64(sender.privateKey));
+    const { encKeys } = await participants();
+    await publicKey.fill(encKeys.publicKey);
+    await privateKey.fill(encKeys.privateKey);
     await review.click();
     await expect(panel.getByRole("heading", { name: "Ready to protect your files?", exact: true })).toBeVisible();
     await expect(keyError).toBeHidden();

@@ -1,24 +1,25 @@
 import type Sodium from "libsodium-wrappers-sumo";
-import type { StateAddress } from "libsodium-wrappers-sumo";
-import { pullChunk } from "./secretstream.ts";
+import { decryptChunk, type Decryption } from "./fileCrypto.ts";
+import { CHUNK_SIZE, SIGNATURE_BYTES } from "./fileFormat.ts";
 
 export async function decryptFile(
   sodium: typeof Sodium,
   file: Blob,
-  state: StateAddress,
+  stream: Decryption,
   start: number,
-  chunkSize = 64 * 1024 * 1024,
+  chunkSize = CHUNK_SIZE,
 ): Promise<Uint8Array[]> {
   const chunks: Uint8Array[] = [];
   try {
-    if (file.size < start + sodium.crypto_secretstream_xchacha20poly1305_ABYTES) {
+    const overhead = sodium.crypto_secretstream_xchacha20poly1305_ABYTES + (stream.verifier ? SIGNATURE_BYTES : 0);
+    if (file.size < start + overhead) {
       throw new Error("Incomplete encrypted file");
     }
-    const encryptedChunkSize = chunkSize + sodium.crypto_secretstream_xchacha20poly1305_ABYTES;
+    const encryptedChunkSize = chunkSize + overhead;
     for (let offset = start; offset < file.size; offset += encryptedChunkSize) {
       const end = Math.min(offset + encryptedChunkSize, file.size);
       const chunk = await file.slice(offset, end).arrayBuffer();
-      chunks.push(pullChunk(sodium, state, chunk, end === file.size));
+      chunks.push(decryptChunk(sodium, stream, new Uint8Array(chunk), end === file.size));
     }
     return chunks;
   } catch (error) {

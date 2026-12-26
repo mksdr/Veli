@@ -4,17 +4,16 @@ import { useDropzone } from "react-dropzone";
 import FileWorkflow, { type EncryptionMethod } from "./FileWorkflow";
 import { getTranslations as t } from "../../locales";
 import { formatName } from "../helpers/formatName";
-import { CHUNK_SIZE, crypto_secretstream_xchacha20poly1305_ABYTES } from "../config/Constants";
+import { bodyOffset, encryptedChunkSize, identifyFile, readHeader, type FileFormat } from "../utils/fileFormat";
 import { downloadStream } from "../utils/downloadStream";
 
 let file: File | null = null,
   index: number | null = null,
-  decFileBuff: ArrayBuffer | null = null,
   files: File[] = [],
   password: string | null | undefined,
   currFile = 0,
   numberOfFiles = 0,
-  decryptionMethodState: EncryptionMethod | null = null,
+  format: FileFormat | null = null,
   privateKey: string | null | undefined,
   publicKey: string | null | undefined;
 
@@ -78,6 +77,7 @@ export default function DecryptionPanel({ active = true }: DecryptionPanelProps)
 
   const [enteredPassword, setEnteredPassword] = useState<string | undefined>();
 
+  const [legacy, setLegacy] = useState(false);
   const [decryptionMethod, setDecryptionMethod] = useState<EncryptionMethod>("secretKey");
 
   const [enteredPublicKey, setEnteredPublicKey] = useState<string | undefined>();
@@ -90,9 +90,9 @@ export default function DecryptionPanel({ active = true }: DecryptionPanelProps)
 
   const [keysErrorMessage, setKeysErrorMessage] = useState<string | null>(null);
 
-  const [badFile, setbadFile] = useState<boolean | string>(false);
+  const [badFile, setbadFile] = useState(false);
 
-  const [oldVersion, setOldVersion] = useState<boolean | string>(false);
+  const [oldVersion, setOldVersion] = useState(false);
 
   const [fileMixUp, setFileMixUp] = useState(false);
 
@@ -185,7 +185,7 @@ export default function DecryptionPanel({ active = true }: DecryptionPanelProps)
     setOldVersion(false);
     setFileMixUp(false);
     resetCurrFile();
-    decryptionMethodState = null;
+    format = null;
   };
 
   const handleFilesInput = (addedFiles: File[]) => {
@@ -216,51 +216,36 @@ export default function DecryptionPanel({ active = true }: DecryptionPanelProps)
     setWrongPassword(false);
   };
 
-  const checkFile = (targetFile: File) => {
-    navigator.serviceWorker.ready.then((reg) => {
-      setIsCheckingFile(true);
-      setbadFile(false);
-      setOldVersion(false);
-      setFileMixUp(false);
-
-      Promise.all([
-        targetFile.slice(0, 11).arrayBuffer(), //signatures
-        targetFile.slice(0, 22).arrayBuffer(), //v1 signature
-      ]).then(([signature, legacy]) => {
-        postToWorker(reg.active, {
-          cmd: "checkFile",
-          signature,
-          legacy,
-        });
-      }).catch(handleOperationError);
-    }).catch(handleOperationError);
-  };
-
-  const checkFiles = () => {
+  const checkFiles = async () => {
     setOperationError(false);
+    setErrorFile(null);
+    resetFileErrors();
+    setIsCheckingFile(true);
     numberOfFiles = files.length;
-    if (currFile <= numberOfFiles - 1) {
-      checkFile(files[currFile]);
-    }
-  };
-
-  const checkFilesQueue = () => {
-    if (numberOfFiles > 1) {
-      updateCurrFile();
-
-      if (currFile <= numberOfFiles - 1) {
-        checkFiles();
-      } else {
-        setActiveStep(1);
-        setIsCheckingFile(false);
-        resetCurrFile();
+    try {
+      for (const target of files) {
+        const detected = await identifyFile(target);
+        if (!detected || detected === "v1") {
+          setErrorFile(target.name);
+          if (detected === "v1") setOldVersion(true);
+          else setbadFile(true);
+          return;
+        }
+        if (format && format !== detected) {
+          setFileMixUp(true);
+          return;
+        }
+        format = detected;
       }
+      if (!format) throw new Error("No files selected");
+      setLegacy(format === "v2_asymmetric");
+      setDecryptionMethod(format === "v2_symmetric" ? "secretKey" : "publicKey");
+      setActiveStep(1);
+    } catch {
+      handleOperationError();
+    } finally {
+      setIsCheckingFile(false);
     }
-  };
-
-  const checkFileMixUp = () => {
-    setFileMixUp(true);
-    setIsCheckingFile(false);
   };
 
   const checkFilesTestQueue = () => {
@@ -288,65 +273,33 @@ export default function DecryptionPanel({ active = true }: DecryptionPanelProps)
     }
   };
 
-  const testDecryption = (targetFile: File) => {
-    if (decryptionMethodState === "secretKey") {
-      navigator.serviceWorker.ready.then((reg) => {
-        setIsTestingPassword(true);
-        setWrongPassword(false);
+  const decryptionRequest = async (target: File, mode: "test" | "derive") => {
+    if (!format) throw new Error("Missing format");
+    const fields = await readHeader(target, format);
+    const start = bodyOffset[format];
+    const size = encryptedChunkSize(format);
+    const decFileBuff = mode === "test"
+      ? await target.slice(start, start + size).arrayBuffer()
+      : undefined;
+    const credentials = format === "v2_symmetric"
+      ? { cmd: mode === "test" ? "requestTestDecryption" : "requestDecryption", password }
+      : { cmd: "requestDecKeyPair", privateKey, publicKey };
+    return { ...credentials, ...fields, mode, decFileBuff };
+  };
 
-        Promise.all([
-          targetFile.slice(0, 11).arrayBuffer(), //signature
-          targetFile.slice(11, 27).arrayBuffer(), //salt
-          targetFile.slice(27, 51).arrayBuffer(), //header
-          targetFile
-            .slice(
-              51,
-              51 + CHUNK_SIZE + crypto_secretstream_xchacha20poly1305_ABYTES
-            )
-            .arrayBuffer(), //17
-        ]).then(([signature, salt, header, chunk]) => {
-          decFileBuff = chunk; //for testing the dec password
-          postToWorker(reg.active, {
-            cmd: "requestTestDecryption",
-            password,
-            signature,
-            salt,
-            header,
-            decFileBuff,
-          });
-        }).catch(handleOperationError);
-      }).catch(handleOperationError);
-    }
-
-    if (decryptionMethodState === "publicKey") {
-      navigator.serviceWorker.ready.then((reg) => {
-        setIsTestingKeys(true);
-        setKeysErrorMessage(null);
-        setWrongPrivateKey(false);
-        setWrongPublicKey(false);
-
-        const mode = "test";
-
-        Promise.all([
-          targetFile.slice(11, 35).arrayBuffer(), //header
-          targetFile
-            .slice(
-              35,
-              35 + CHUNK_SIZE + crypto_secretstream_xchacha20poly1305_ABYTES
-            )
-            .arrayBuffer(), //17
-        ]).then(([header, chunk]) => {
-          decFileBuff = chunk;
-          postToWorker(reg.active, {
-            cmd: "requestDecKeyPair",
-            privateKey,
-            publicKey,
-            header,
-            decFileBuff,
-            mode,
-          });
-        }).catch(handleOperationError);
-      }).catch(handleOperationError);
+  const testDecryption = async (targetFile: File) => {
+    setIsTestingPassword(format === "v2_symmetric");
+    setIsTestingKeys(format !== "v2_symmetric");
+    setWrongPassword(false);
+    setKeysErrorMessage(null);
+    setWrongPrivateKey(false);
+    setWrongPublicKey(false);
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const request = await decryptionRequest(targetFile, "test");
+      postToWorker(reg.active, request, request.decFileBuff ? [request.decFileBuff] : []);
+    } catch {
+      handleOperationError();
     }
   };
 
@@ -395,67 +348,21 @@ export default function DecryptionPanel({ active = true }: DecryptionPanelProps)
       releaseDownload = downloadStream(downloadUrl);
       setIsDownloading(true);
 
-      if (decryptionMethodState === "secretKey") {
-        navigator.serviceWorker.ready.then((reg) => {
-          if (currentOperation !== operationId) return;
-          Promise.all([
-            currentFile.slice(0, 11).arrayBuffer(), //signature
-            currentFile.slice(11, 27).arrayBuffer(), //salt
-            currentFile.slice(27, 51).arrayBuffer(), //header
-            currentFile
-              .slice(
-                51,
-                51 + CHUNK_SIZE + crypto_secretstream_xchacha20poly1305_ABYTES
-              )
-              .arrayBuffer(), //17
-          ]).then(([signature, salt, header]) => {
-            if (currentOperation !== operationId) return;
-            postToWorker(reg.active, {
-              cmd: "requestDecryption",
-              password,
-              signature,
-              salt,
-              header,
-            });
-          }).catch(() => { if (currentOperation === operationId) handleOperationError(); });
-        }).catch(() => { if (currentOperation === operationId) handleOperationError(); });
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const request = await decryptionRequest(currentFile, "derive");
+        if (currentOperation === operationId) postToWorker(reg.active, request);
+      } catch {
+        if (currentOperation === operationId) handleOperationError();
       }
-
-      if (decryptionMethodState === "publicKey") {
-        navigator.serviceWorker.ready.then((reg) => {
-          if (currentOperation !== operationId) return;
-          const mode = "derive";
-
-          Promise.all([
-            currentFile.slice(11, 35).arrayBuffer(), //header
-            currentFile
-              .slice(
-                35,
-                35 + CHUNK_SIZE + crypto_secretstream_xchacha20poly1305_ABYTES
-              )
-              .arrayBuffer(), //17
-          ]).then(([header, chunk]) => {
-            if (currentOperation !== operationId) return;
-            decFileBuff = chunk;
-            postToWorker(reg.active, {
-              cmd: "requestDecKeyPair",
-              privateKey,
-              publicKey,
-              header,
-              decFileBuff,
-              mode,
-            });
-          }).catch(() => { if (currentOperation === operationId) handleOperationError(); });
-        }).catch(() => { if (currentOperation === operationId) handleOperationError(); });
-      }
-    } else {
-      // console.log("out of files")
     }
   };
 
-  const startDecryption = (method: EncryptionMethod) => {
+  const startDecryption = () => {
     const currentOperation = operationId;
-    const startIndex = method === "secretKey" ? 51 : 35;
+    if (!format) return handleOperationError();
+    const startIndex = bodyOffset[format];
+    const size = encryptedChunkSize(format);
 
     file = files[currFile];
     const currentFile = file;
@@ -469,15 +376,12 @@ export default function DecryptionPanel({ active = true }: DecryptionPanelProps)
       currentFile
         .slice(
           startIndex,
-          startIndex + CHUNK_SIZE + crypto_secretstream_xchacha20poly1305_ABYTES
+          startIndex + size
         )
         .arrayBuffer()
         .then((chunk) => {
           if (currentOperation !== operationId) return;
-          index =
-            startIndex +
-            CHUNK_SIZE +
-            crypto_secretstream_xchacha20poly1305_ABYTES;
+          index = startIndex + size;
           postToWorker(reg.active,
             { cmd: "decryptFirstChunk", chunk, last: index >= currentFile.size },
             [chunk]
@@ -487,6 +391,8 @@ export default function DecryptionPanel({ active = true }: DecryptionPanelProps)
   };
 
   const continueDecryption = (e: MessageEvent) => {
+    if (!format) return handleOperationError();
+    const size = encryptedChunkSize(format);
     const currentOperation = operationId;
     file = files[currFile];
     const currentFile = file;
@@ -500,7 +406,7 @@ export default function DecryptionPanel({ active = true }: DecryptionPanelProps)
       currentFile
         .slice(
           index,
-          index + CHUNK_SIZE + crypto_secretstream_xchacha20poly1305_ABYTES
+          index + size
         )
         .arrayBuffer()
         .then((chunk) => {
@@ -509,7 +415,7 @@ export default function DecryptionPanel({ active = true }: DecryptionPanelProps)
             handleOperationError();
             return;
           }
-          index += CHUNK_SIZE + crypto_secretstream_xchacha20poly1305_ABYTES;
+          index += size;
           postToWorker(e.source,
             { cmd: "decryptRestOfChunks", chunk, last: index >= currentFile.size },
             [chunk]
@@ -526,7 +432,6 @@ export default function DecryptionPanel({ active = true }: DecryptionPanelProps)
       publicKey = queryPublicKey;
       setPkAlert(true);
       setDecryptionMethod("publicKey");
-      decryptionMethodState = "publicKey";
     }
   }, [query.publicKey, query.tab]);
 
@@ -539,72 +444,6 @@ export default function DecryptionPanel({ active = true }: DecryptionPanelProps)
         case "operationError":
           handleOperationError();
           break;
-        case "badFile":
-          setErrorFile(files[currFile]?.name ?? null);
-          if (numberOfFiles > 1) {
-            setbadFile(files[currFile].name);
-            setIsCheckingFile(false);
-          } else {
-            setbadFile(true);
-            setIsCheckingFile(false);
-          }
-          break;
-
-        case "oldVersion":
-          setErrorFile(files[currFile]?.name ?? null);
-          if (numberOfFiles > 1) {
-            setOldVersion(files[currFile].name);
-            setIsCheckingFile(false);
-          } else {
-            setOldVersion(true);
-            setIsCheckingFile(false);
-          }
-          break;
-
-        case "secretKeyEncryption":
-          if (numberOfFiles > 1) {
-            if (
-              decryptionMethodState &&
-              decryptionMethodState !== "secretKey"
-            ) {
-              checkFileMixUp();
-              return;
-            } else {
-              decryptionMethodState = "secretKey";
-              setDecryptionMethod("secretKey");
-              checkFilesQueue();
-            }
-          } else {
-            setDecryptionMethod("secretKey");
-            decryptionMethodState = "secretKey";
-            setActiveStep(1);
-            setIsCheckingFile(false);
-            resetCurrFile();
-          }
-          break;
-
-        case "publicKeyEncryption":
-          if (numberOfFiles > 1) {
-            if (
-              decryptionMethodState &&
-              decryptionMethodState !== "publicKey"
-            ) {
-              checkFileMixUp();
-              return;
-            } else {
-              decryptionMethodState = "publicKey";
-              setDecryptionMethod("publicKey");
-              checkFilesQueue();
-            }
-          } else {
-            setDecryptionMethod("publicKey");
-            decryptionMethodState = "publicKey";
-            setActiveStep(1);
-            setIsCheckingFile(false);
-            resetCurrFile();
-          }
-          break;
-
         case "wrongDecPrivateKey":
           setErrorFile(files[currFile]?.name ?? null);
           resetCurrFile();
@@ -671,11 +510,8 @@ export default function DecryptionPanel({ active = true }: DecryptionPanelProps)
           break;
 
         case "decKeyPairGenerated":
-          startDecryption("publicKey");
-          break;
-
         case "decKeysGenerated":
-          startDecryption("secretKey");
+          startDecryption();
           break;
 
         case "continueDecryption":
@@ -708,12 +544,12 @@ export default function DecryptionPanel({ active = true }: DecryptionPanelProps)
       cancelOperation();
       file = null; files = []; password = null; privateKey = null; publicKey = null;
       currFile = 0; index = null;
-      decryptionMethodState = null; decFileBuff = null;
+      format = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return <FileWorkflow
-    direction="decrypt" active={active} step={activeStep} done={activeStep === 3}
+    direction="decrypt" legacy={legacy} active={active} step={activeStep} done={activeStep === 3}
     files={selectedFiles} onFiles={handleFilesInput} onRemove={updateFilesInput} onFileContinue={checkFiles}
     method={decryptionMethod} password={enteredPassword} onPassword={handlePasswordInput}
     publicKey={enteredPublicKey} privateKey={enteredPrivateKey} onPublicKey={handlePublicKeyInput} onPrivateKey={handlePrivateKeyInput}

@@ -6,7 +6,7 @@ import { generateAsymmetricKeys, type AsymmetricKeyPair } from "../utils/generat
 import { downloadBlob } from "../utils/downloadBlob";
 import { getTranslations as t } from "../../locales";
 import { useWorkflowStatus } from "./WorkflowContext";
-import QuickResponseCode from "./QuickResponseCode";
+import PublicKeyExport from "./ui/PublicKey";
 import CopyButton from "./ui/CopyButton";
 
 export interface KeysGenerationProps {
@@ -41,16 +41,13 @@ export default function KeysGeneration({ opened = false, onUsePrivateKey }: Keys
       <Button className="keyPairGenerateBtn" variant="outlined" disabled={pending} onClick={() => keys ? setReplace(true) : generate()}>{t(keys ? "generate_another_key_pair_button" : "generate_key_pair_button")}</Button>
       {keys && <>
         <TextField id="generatedPublicKey" label={t("public_key")} value={keys.publicKey} fullWidth InputProps={{ readOnly: true }} />
-        <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-          <Button variant="outlined" onClick={() => download(keys.publicKey, "key.public")}>{t("download_public_key")}</Button>
-          <QuickResponseCode publicKey={keys.publicKey} />
-        </Stack>
+        <PublicKeyExport value={keys.publicKey} />
         <TextField id="generatedPrivateKey" label={t("private_key")} value={keys.privateKey} type={visible ? "text" : "password"} fullWidth
           InputProps={{ readOnly: true, endAdornment: <InputAdornment position="end"><Tooltip title={t(visible ? "hide_private_key" : "show_private_key")}>
             <IconButton aria-label={t(visible ? "hide_private_key" : "show_private_key")} aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? <VisibilityOff /> : <Visibility />}</IconButton>
           </Tooltip></InputAdornment> }} />
         <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-          <Button variant="outlined" onClick={() => download(keys.privateKey, "key.private")}>{t("download_private_key")}</Button>
+          <Button variant="outlined" onClick={() => download(keys.privateKey, "veli1.private")}>{t("download_private_key")}</Button>
           <CopyButton value={keys.privateKey} secret label={t("copy_private_key")} success={t("private_key_copied")} />
         </Stack>
         {onUsePrivateKey && <Button variant="outlined" onClick={() => onUsePrivateKey(keys.privateKey)}>{t("use_private_key")}</Button>}

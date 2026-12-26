@@ -87,7 +87,7 @@ test("going back keeps input, validates short passwords, and exposes one keyboar
   await page.getByPlaceholder("Enter recipient's public key").fill("invalid!");
   await page.getByPlaceholder("Enter your private key").fill("invalid!");
   await page.getByRole("button", { name: "Review encryption", exact: true }).click();
-  const keyError = page.getByRole("alert").filter({ hasText: "Could not use these keys. Check both complete keys, then try again." });
+  const keyError = page.getByRole("alert").filter({ hasText: "Could not verify the keys or file." });
   await expect(keyError).toBeVisible();
   await page.getByRole("button", { name: "Use a password instead", exact: true }).click();
   await expect(keyError).toBeHidden();
@@ -118,11 +118,14 @@ test("key backup, public-only sharing, and replacement confirmation preserve the
   const download = await backup;
   expect(await download.failure()).toBeNull();
   expect(await fs.readFile(await download.path(), "utf8")).toBe(privateKey);
-  await page.getByRole("button", { name: "Generate QR code", exact: true }).click();
-  const link = await page.getByRole("dialog").getByLabel("Public key link", { exact: true }).inputValue();
-  expect(new URL(link).searchParams.get("publicKey")).toBe(publicKey);
-  expect(link).not.toContain(privateKey);
-  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
+  expect(publicKey).toMatch(/^veli1\.public\./);
+  expect(privateKey).toMatch(/^veli1\.private\./);
+  const share = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download Public Key", exact: true }).click();
+  const exported = await fs.readFile(await (await share).path(), "utf8");
+  expect(exported).toBe(publicKey);
+  expect(exported).not.toContain(privateKey);
+  await expect(page.getByText(/Compare this fingerprint/)).toBeVisible();
   await page.getByRole("button", { name: "Generate Another Pair", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(privateInput).toHaveValue(privateKey);
