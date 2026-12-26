@@ -5,7 +5,7 @@
 
 ## Project history
 
-Veli continues [Hatsmith](https://github.com/mrtechtroid/hatsmith), maintained by mrtechtroid. Hatsmith was forked from [hat.sh](https://github.com/sh-dv/hat.sh), created by sh-dv and contributors. Veli preserves their v2 file format and credits while improving the interface and validation.
+Veli continues [Hatsmith](https://github.com/mrtechtroid/hatsmith), maintained by mrtechtroid. Hatsmith was forked from [hat.sh](https://github.com/sh-dv/hat.sh), created by sh-dv and contributors. Veli retains upstream credits and reads v2 files. New public-key files use a separate Veli format.
 
 <br>
 
@@ -17,9 +17,9 @@ Veli continues [Hatsmith](https://github.com/mrtechtroid/hatsmith), maintained b
 
 - [XChaCha20-Poly1305] - for symmetric encryption.
 - [Argon2id] - for password-based key derivation.
-- [X25519] - for key exchange.
+- X-Wing (ML-KEM-768 and [X25519]) for key encapsulation and ML-DSA-65 for sender signatures.
 
-The libsodium library is used for all cryptographic algorithms. [Technical details here](#technical-details).
+Veli uses libsodium and `@noble/post-quantum`. [Technical details here](#technical-details).
 
 <br>
 
@@ -121,7 +121,7 @@ If sharing the file, send the password through a separate channel. Veli does not
 2. Open **Use public keys · Advanced**.
 3. Enter or load the recipient's public key and your private key. If you need a key pair, use the key generator and safely back up the private key.
 4. Choose **Review encryption**, then encrypt and download as described above.
-5. Share your public key with the recipient so they can decrypt the file. The public-key link and QR code contain only the public key; send the encrypted file separately.
+5. Share your public key with the recipient so they can decrypt the file. Use **Share your public key** to copy or download it. Check fingerprints over a separate trusted channel. The new keys are too large for a single QR code.
 
 > Never share your private key to anyone! Only public keys should be exchanged.
 
@@ -155,7 +155,7 @@ Settings offers English and Korean. Changing language clears current inputs and 
 
 ### File Signature
 
-Files encrypted with Veli are identifiable by looking at the file signature that is used by the app to verify the content of a file, Such signatures are also known as magic numbers or Magic Bytes. These Bytes are authenticated and cannot be changed.
+The first 11 bytes identify the format. Always wait for complete verification. A recognizable header alone cannot establish authenticity.
 
 ### Safari and Mobile Browsers
 
@@ -261,7 +261,7 @@ But make sure to never share your private key with anyone!
 
 ### Why the app asks for my private key in the public key encryption mode?
 
-Veli uses authenticated encryption. The sender must provide their private key, a new shared key will be computed from both keys to encrypt the file. Recipient has to provide their private key when decrypting also. this way can verify that the encrypted file was not tampered with, and was sent from the real sender.
+Your private key signs each encrypted chunk. The recipient uses their own private key to recover the file key and your verified public key to check the signatures. Anyone with both public keys can verify the signatures, even without decrypting the file.
 
 <hr style="height: 1px">
 
@@ -323,7 +323,7 @@ Review the reporting options on [Veli's Security page](https://github.com/mksdr/
 
 1. If you want to encrypt a disk (e.g [VeraCrypt]).
 2. If you want to frequently access encrypted files (e.g [Cryptomator]).
-3. If you want to encrypt and sign files in the same tool. (e.g [Kryptor]).
+3. If you need standalone signatures for unencrypted files.
 4. If you prefer a command line tool (e.g [Kryptor]).
 5. If you want something that adheres to industry standards, use [GPG].
 
@@ -480,42 +480,13 @@ The `to_base64()` function encodes buf as a Base64 string without padding.
 
 <br>
 
-### Keys generation and exchange
+### Key generation and migration
 
-<!-- <div class="codeBox"> -->
+New public-key files use `Veli-PQC-01`. Both people need a new key pair. Back up the **.private** file in a secure place. It contains unencrypted secret seeds. Share only the **.public** file or its full text. Verify its fingerprint with the owner over a trusted channel before use.
 
-```javascript
-const keyPair = sodium.crypto_kx_keypair();
-let keys = {
-  publicKey: sodium.to_base64(keyPair.publicKey),
-  privateKey: sodium.to_base64(keyPair.privateKey),
-};
-return keys;
-```
-<!-- </div> -->
+Each file has a fresh X-Wing encapsulation and a libsodium secretstream header. Each encrypted chunk carries an ML-DSA-65 signature over the two public identities, file header, chunk number and ciphertext digest. File names are outside the signature. The construction and JavaScript implementation require independent review.
 
-The `crypto_kx_keypair()` function randomly generates a secret key and a corresponding public key. The public key is put into publicKey and the secret key into privateKey. both of 256 bits.
-
-<br>
-
-<!-- <div class="codeBox"> -->
-
-```javascript
-let key = sodium.crypto_kx_client_session_keys(
-  sodium.crypto_scalarmult_base(privateKey),
-  privateKey,
-  publicKey
-);
-```
-<!-- </div> -->
-
-Using the key exchange API, two parties can securely compute a set of shared keys using their peer's public key and their own secret key.
-
-The `crypto_kx_client_session_keys()` function computes a pair of 256 bits long shared keys using the recipient's public key, the sender's private key.
-
-The `crypto_scalarmult_base()` function used to compute the sender's public key from their private key.
-
-<br>
+Keep older X25519 keys. To migrate a v2 public-key file, open it with the original sender public key and recipient private key, then encrypt the verified plaintext with new keys. The person re-encrypting signs the new file. Verify the new copy before deleting any originals. Older apps cannot read the new format. Password files still use v2.
 
 ### XChaCha20-Poly1305
 
@@ -527,18 +498,9 @@ Internally, XChaCha20 works like a block cipher used in counter mode. It uses th
 
 <br>
 
-### V2 vs V1
+### Version compatibility
 
-- switching to xchacha20poly1305 for symmetric stream encryption and Argon2id for password-based key derivation. instead of AES-256-GCM and PBKDF2.
-- using the libsodium library for all cryptography instead of the WebCryptoApi.
-- in this version, the app doesn't read the whole file in memory. instead, it's sliced into 64MB chunks that are processed one by one.
-- since we are not using any server-side processing, the app registers a fake download URL (/file) that is going to be handled by the service-worker fetch api.
-- if all validations are passed, a new stream is initialized. then, file chunks are transferred from the main app to the
-  service-worker file via messages.
-- each chunk is encrypted/decrypted on it's own and added to the stream.
-- after each chunk is written on disk it is going to be immediately garbage collected by the browser, this leads to never having more than a few chunks in the memory at the same time.
-
-<br>
+Veli keeps the hat.sh v2 password format and reads existing v2 public-key files. The older v1 format is unsupported. Process different formats in separate batches.
 
 [//]: # "links"
 [xchacha20-poly1305]: https://libsodium.gitbook.io/doc/secret-key_cryptography/aead/chacha20-poly1305/xchacha20-poly1305_construction

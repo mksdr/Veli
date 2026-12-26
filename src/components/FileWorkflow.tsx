@@ -17,6 +17,7 @@ import { useWorkflowStatus } from "./WorkflowContext";
 import FileInfoDialog from "./FileInfoDialog";
 import KeyPairGeneration from "./KeyPairGeneration";
 import CopyButton from "./ui/CopyButton";
+import PublicKeyExport from "./ui/PublicKey";
 import KeyFields from "./ui/KeyFields";
 
 export type EncryptionMethod = "secretKey" | "publicKey";
@@ -27,6 +28,7 @@ export interface FileWorkflowProps {
   active?: boolean;
   step: number;
   done: boolean;
+  legacy?: boolean;
   buffered?: boolean;
   files?: File[];
   onFiles: (files: File[]) => void;
@@ -61,17 +63,17 @@ export interface FileWorkflowProps {
   rootProps?: DropzoneRootProps;
   isDragActive?: boolean;
   publicKeyNotice?: boolean;
-  shareableLink?: string;
-  onCreateLink?: () => Promise<void>;
+  senderKey?: string;
+  onExportKey?: () => Promise<void>;
 }
 
 // The processing adapters own cryptography; this view owns presentation only.
-export default function FileWorkflow({ direction, active, step, done, buffered = false, files = [], onFiles, onRemove,
+export default function FileWorkflow({ direction, active, step, done, buffered = false, legacy = false, files = [], onFiles, onRemove,
   onFileContinue, method, onMethod, password, onPassword, onGenerate, publicKey, privateKey, onPublicKey, onPrivateKey,
   passwordError, publicKeyError, privateKeyError, keysError, fileError, operationError, errorFile,
   checking = false, testing = false, processing = false, currentFile = 0,
   onCredentialContinue, onExecute, onDownload, onReset, onBack, onCancel,
-  rootProps, isDragActive, publicKeyNotice, shareableLink, onCreateLink }: FileWorkflowProps) {
+  rootProps, isDragActive, publicKeyNotice, senderKey, onExportKey }: FileWorkflowProps) {
   const encrypt = direction === "encrypt";
   const usesPublicKeys = method === "publicKey";
   const [visible, setVisible] = useState(false);
@@ -81,15 +83,15 @@ export default function FileWorkflow({ direction, active, step, done, buffered =
   const [selectedInfo, setSelectedInfo] = useState<File | null>(null);
   const [downloadRequested, setDownloadRequested] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [linkError, setLinkError] = useState(false);
-  const [linkPending, setLinkPending] = useState(false);
+  const [exportError, setExportError] = useState(false);
+  const [exportPending, setExportPending] = useState(false);
   const [choosingFile, setChoosingFile] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
   const operationAlert = useRef<HTMLDivElement>(null);
   const cancelDialogId = useId();
-  const busy = checking || testing || processing || generating || linkPending;
+  const busy = checking || testing || processing || generating || exportPending;
   const { publicKey: queryKey } = useRouter().query;
   const invitationKey = Array.isArray(queryKey) ? queryKey[0] : queryKey;
   const enteredPublicKey = !!publicKey && (!publicKeyNotice || publicKey !== invitationKey);
@@ -146,16 +148,16 @@ export default function FileWorkflow({ direction, active, step, done, buffered =
     }
   };
 
-  const createShareableLink = async () => {
-    setLinkPending(true);
-    setLinkError(false);
+  const createSenderKey = async () => {
+    setExportPending(true);
+    setExportError(false);
     try {
-      if (!onCreateLink) throw new Error("Missing shareable link handler");
-      await onCreateLink();
+      if (!onExportKey) throw new Error("Missing key export handler");
+      await onExportKey();
     } catch {
-      setLinkError(true);
+      setExportError(true);
     } finally {
-      setLinkPending(false);
+      setExportPending(false);
     }
   };
 
@@ -179,7 +181,7 @@ export default function FileWorkflow({ direction, active, step, done, buffered =
   const currentStep = done ? 3 : processing ? 2 : step;
   let status = t(encrypt ? "processing_enc" : "processing_dec");
   if (generating) status = t("make_password");
-  else if (linkPending) status = t("create_shareable_link");
+  else if (exportPending) status = t("share_public_key");
   else if (checking) status = t("checking_file");
   else if (testing) status = t(usesPublicKeys ? "testing_keys" : "testing_password");
 
@@ -241,6 +243,7 @@ export default function FileWorkflow({ direction, active, step, done, buffered =
         {step === 1 && !done && <>
           <Box>{renderFileRows(false)}</Box>
           {usesPublicKeys ? <>
+            <Alert severity={legacy ? "warning" : "info"}>{t(legacy ? "legacy_keys" : "pqc_keys")}</Alert>
             <KeyFields {...{ direction, publicKey, privateKey, onPublicKey, onPrivateKey, publicKeyError, privateKeyError }} disabled={busy} />
             {encrypt && <KeyPairGeneration onUsePrivateKey={onPrivateKey} />}
           </> : <>
@@ -272,7 +275,7 @@ export default function FileWorkflow({ direction, active, step, done, buffered =
         </>}
         {step === 2 && !done && <>
           {renderFileRows(false)}
-          <Box sx={{ display: "flex", justifyContent: "space-between", gap: 2 }}><Typography color="text.secondary">{t("selected_method")}</Typography><Typography>{t(usesPublicKeys ? "key_method" : "password_method")}</Typography></Box>
+          <Box sx={{ display: "flex", justifyContent: "space-between", gap: 2 }}><Typography color="text.secondary">{t("selected_method")}</Typography><Typography>{t(usesPublicKeys ? legacy ? "legacy_key_method" : "key_method" : "password_method")}</Typography></Box>
           {renderStepActions(executeLabel, onExecute, !hasCredentials || !files.length)}
         </>}
         {busy && <Box role="status" aria-live="polite"><Stack direction="row" spacing={1.5} alignItems="center">
@@ -290,10 +293,9 @@ export default function FileWorkflow({ direction, active, step, done, buffered =
           </>}
           {encrypt && usesPublicKeys && <>
             <Alert severity="info">{t("after_enc_note_one")}</Alert>
-            <Button variant="outlined" disabled={linkPending} onClick={createShareableLink}>{t("create_shareable_link")}</Button>
-            {linkError && <Alert severity="error">{t("invalid_keys_input")}</Alert>}
-            {shareableLink && <><TextField label={t("public_link")} value={shareableLink} InputProps={{ readOnly: true }} fullWidth helperText={t("create_shareable_link_note")} />
-              <Box><CopyButton value={shareableLink} label={t("copy_link")} success={t("create_shareable_link_copied")} /></Box></>}
+            <Button variant="outlined" disabled={exportPending} onClick={createSenderKey}>{t("share_public_key")}</Button>
+            {exportError && <Alert severity="error">{t("invalid_keys_input")}</Alert>}
+            {senderKey && <PublicKeyExport value={senderKey} />}
           </>}
           <Divider /><Button onClick={onReset} variant={buffered ? "outlined" : "contained"}>{t("start_again")}</Button>
         </>}

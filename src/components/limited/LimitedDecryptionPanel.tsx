@@ -1,32 +1,25 @@
-import { useState, useEffect } from "react";
+import { useRef, useState, useEffect } from "react";
 import { useRouter } from "next/router";
 import { useDropzone } from "react-dropzone";
-import _sodium, { type StateAddress } from "libsodium-wrappers-sumo";
+import sodium from "libsodium-wrappers-sumo";
 import FileWorkflow, { type EncryptionMethod } from "../FileWorkflow";
 import { getTranslations as t } from "../../../locales";
 import { downloadBlob } from "../../utils/downloadBlob";
 import { decryptFile } from "../../utils/decryptFile";
 import { formatName } from "../../helpers/formatName";
-import { MAX_FILE_SIZE, SIGNATURES, CHUNK_SIZE, decoder } from "../../config/Constants";
-
-let file: File | null | undefined = null,
-  limitedTestDecFileBuff: ArrayBuffer | null = null,
-  limitedDecFileBuff: Uint8Array[] | null = null,
-  decRx: Uint8Array | null = null,
-  decTx: Uint8Array | null = null;
+import { checkFirstChunk, startDecryption, type Credentials } from "../../utils/fileCrypto";
+import { identifyFile, bodyOffset, readHeader, encryptedChunkSize, type FileFormat } from "../../utils/fileFormat";
+import { MAX_FILE_SIZE } from "../../config/Constants";
 
 export interface LimitedDecryptionPanelProps {
   active?: boolean;
 }
 
 const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) => {
-  useEffect(() => () => { limitedDecFileBuff = null; limitedTestDecFileBuff = null; file = null; decRx = null; decTx = null; }, []);
+  const output = useRef<Uint8Array[] | null>(null);
   const [operationError, setOperationError] = useState(false);
   const handleOperationError = () => {
-    // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
-    limitedDecFileBuff = null;
-    // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
-    limitedTestDecFileBuff = null;
+    output.current = null;
     setIsDecrypting(false);
     setIsTestingPassword(false);
     setIsTestingKeys(false);
@@ -47,6 +40,7 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
 
   const [enteredPassword, setEnteredPassword] = useState<string | undefined>();
 
+  const [format, setFormat] = useState<FileFormat>();
   const [decryptionMethod, setDecryptionMethod] = useState<EncryptionMethod>("secretKey");
 
   const [enteredPublicKey, setEnteredPublicKey] = useState<string | undefined>();
@@ -100,9 +94,8 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
   };
 
   const handleReset = () => {
+    output.current = null;
     setLargeFile(false);
-    limitedDecFileBuff = null;
-    limitedTestDecFileBuff = null;
     setOperationError(false);
     setIsDecrypting(false);
     setActiveStep(0);
@@ -117,18 +110,13 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
     setWrongPrivateKey(false);
     setKeysErrorMessage(null);
     setPkAlert(false);
-    file = null;
-    decRx = null;
-    decTx = null;
     router.replace(router.pathname);
   };
 
   const handleLimitedFileInput = (nextFile?: File) => {
     if (!nextFile) return;
     setOperationError(false);
-    file = nextFile;
-
-    if (file.size > MAX_FILE_SIZE) {
+    if (nextFile.size > MAX_FILE_SIZE) {
       setLargeFile(true);
       setSelectedFile(undefined);
     } else {
@@ -147,7 +135,7 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
   };
 
   const checkFile = () => {
-    const targetFile = file ?? selectedFile;
+    const targetFile = selectedFile;
     if (!targetFile) {
       handleOperationError();
       return;
@@ -156,25 +144,15 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
     setbadFile(false);
     setOldVersion(false);
 
-    Promise.all([
-      targetFile.slice(0, 11).arrayBuffer(), //signatures
-      targetFile.slice(0, 22).arrayBuffer(), //v1 signature
-    ]).then(([signature, legacy]) => {
-      if (decoder.decode(signature) === SIGNATURES["v2_symmetric"]) {
-        setDecryptionMethod("secretKey");
+    identifyFile(targetFile).then(detected => {
+      if (detected === "v1") setOldVersion(true);
+      else if (!detected) setbadFile(true);
+      else {
+        setFormat(detected);
+        setDecryptionMethod(detected === "v2_symmetric" ? "secretKey" : "publicKey");
         setActiveStep(1);
-        setIsCheckingFile(false);
-      } else if (decoder.decode(signature) === SIGNATURES["v2_asymmetric"]) {
-        setDecryptionMethod("publicKey");
-        setActiveStep(1);
-        setIsCheckingFile(false);
-      } else if (decoder.decode(legacy) === SIGNATURES["v1"]) {
-        setOldVersion(true);
-        setIsCheckingFile(false);
-      } else {
-        setbadFile(true);
-        setIsCheckingFile(false);
       }
+      setIsCheckingFile(false);
     }).catch(handleOperationError);
   };
 
@@ -193,277 +171,45 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
     setWrongPrivateKey(false);
   };
 
-  const requestDecKeyPair = async (ssk: string, cpk: string, header: ArrayBuffer | Uint8Array) => {
-    await _sodium.ready;
-    const sodium = _sodium;
-
-    try {
-      const keyFromkeypair = sodium.crypto_kx_server_session_keys(
-        sodium.crypto_scalarmult_base(sodium.from_base64(ssk)),
-        sodium.from_base64(ssk),
-        sodium.from_base64(cpk)
-      );
-
-      if (keyFromkeypair) {
-        // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
-        [decRx, decTx] = [keyFromkeypair.sharedRx, keyFromkeypair.sharedTx];
-        if (decRx && decTx) {
-          const limitedDecState =
-            sodium.crypto_secretstream_xchacha20poly1305_init_pull(
-              new Uint8Array(header),
-              decRx
-            );
-
-          if (limitedDecState) {
-            setIsTestingKeys(false);
-            setIsTestingPassword(false);
-            startLimitedDecryption("publicKey", limitedDecState);
-            return;
-          }
-        }
-      }
-      handleOperationError();
-    } catch {
-      setKeysErrorMessage(t("invalid_keys_input"));
-      setIsTestingKeys(false);
-    }
-  };
-
   const testLimitedDecryption = async () => {
+    if (!selectedFile || !format) return handleOperationError();
     setOperationError(false);
-    await _sodium.ready;
-    const sodium = _sodium;
-
-    if (decryptionMethod === "secretKey") {
-      if (!selectedFile || !enteredPassword) {
-        handleOperationError();
-        return;
-      }
-      setIsTestingPassword(true);
-
-      // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
-      file = selectedFile;
-      const limitedTestPassword = enteredPassword;
-
-      Promise.all([
-        file.slice(11, 27).arrayBuffer(), //salt
-        file.slice(27, 51).arrayBuffer(), //header
-        file
-          .slice(
-            51,
-            51 +
-              CHUNK_SIZE +
-              sodium.crypto_secretstream_xchacha20poly1305_ABYTES
-          )
-          .arrayBuffer(),
-      ]).then(([limitedTestSalt, limitedTestHeader, limitedTestChunk]) => {
-        limitedTestDecFileBuff = limitedTestChunk; //for testing the dec password
-
-        const decLimitedTestsalt = new Uint8Array(limitedTestSalt);
-        const decLimitedTestheader = new Uint8Array(limitedTestHeader);
-
-        const decLimitedTestKey = sodium.crypto_pwhash(
-          sodium.crypto_secretstream_xchacha20poly1305_KEYBYTES,
-          limitedTestPassword,
-          decLimitedTestsalt,
-          sodium.crypto_pwhash_OPSLIMIT_INTERACTIVE,
-          sodium.crypto_pwhash_MEMLIMIT_INTERACTIVE,
-          sodium.crypto_pwhash_ALG_ARGON2ID13
-        );
-
-        const limitedTestState =
-          sodium.crypto_secretstream_xchacha20poly1305_init_pull(
-            decLimitedTestheader,
-            decLimitedTestKey
-          );
-
-        if (!limitedTestState) {
-          handleOperationError();
-          return;
-        }
-        const decLimitedTestresults =
-          sodium.crypto_secretstream_xchacha20poly1305_pull(
-            limitedTestState,
-            new Uint8Array(limitedTestDecFileBuff),
-            null
-          );
-        if (decLimitedTestresults) {
-          setIsTestingPassword(false);
-
-          return limitedDecKeyGenerator(
-            limitedTestPassword,
-            limitedTestSalt,
-            limitedTestHeader
-          );
-        } else {
-          setIsTestingPassword(false);
-          setWrongPassword(true);
-        }
-      }).catch(handleOperationError);
-    }
-
-    if (decryptionMethod === "publicKey") {
-      if (!selectedFile) {
-        handleOperationError();
-        return;
-      }
-      // requestDecKeyPair()
-      setKeysErrorMessage(null);
-      setWrongPrivateKey(false);
-      setWrongPublicKey(false);
-      if (!enteredPrivateKey || !enteredPublicKey) {
-        setKeysErrorMessage(t("invalid_keys_input"));
-        return;
-      }
-      setIsTestingKeys(true);
-
-      // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
-      file = selectedFile;
-      const ssk = enteredPrivateKey;
-      const cpk = enteredPublicKey;
-
-      Promise.all([
-        file.slice(11, 35).arrayBuffer(), //header
-        file
-          .slice(
-            35,
-            35 +
-              CHUNK_SIZE +
-              sodium.crypto_secretstream_xchacha20poly1305_ABYTES
-          )
-          .arrayBuffer(),
-      ]).then(([limitedTestHeader, limitedTestChunk]) => {
-        limitedTestDecFileBuff = limitedTestChunk; //for testing the dec password
-
-        const decLimitedTestheader = new Uint8Array(limitedTestHeader);
-
-        try {
-          const computed = sodium.to_base64(
-            sodium.crypto_scalarmult_base(sodium.from_base64(ssk)),
-          );
-          if (ssk === cpk || cpk === computed) {
-            setKeysErrorMessage(t("invalid_key_pair"));
-            setIsTestingKeys(false);
-            return;
-          }
-
-          if (
-            sodium.from_base64(ssk).length !== sodium.crypto_kx_SECRETKEYBYTES
-          ) {
-            setWrongPrivateKey(true);
-            setIsTestingKeys(false);
-            return;
-          }
-
-          if (
-            sodium.from_base64(cpk).length !== sodium.crypto_kx_PUBLICKEYBYTES
-          ) {
-            setWrongPublicKey(true);
-            setIsTestingKeys(false);
-            return;
-          }
-
-          const limitedDecKey = sodium.crypto_kx_server_session_keys(
-            sodium.crypto_scalarmult_base(sodium.from_base64(ssk)),
-            sodium.from_base64(ssk),
-            sodium.from_base64(cpk)
-          );
-
-          if (limitedDecKey) {
-            [decRx, decTx] = [limitedDecKey.sharedRx, limitedDecKey.sharedTx];
-
-            if (decRx && decTx) {
-              const limitedDecState =
-                sodium.crypto_secretstream_xchacha20poly1305_init_pull(
-                  new Uint8Array(decLimitedTestheader),
-                  decRx
-                );
-
-              if (limitedDecState) {
-                const decTestresults =
-                  sodium.crypto_secretstream_xchacha20poly1305_pull(
-                    limitedDecState,
-                    new Uint8Array(limitedTestDecFileBuff),
-                    null
-                  );
-
-                if (decTestresults) {
-                  setIsTestingKeys(false);
-                  setIsTestingPassword(false);
-                  requestDecKeyPair(
-                    ssk,
-                    cpk,
-                    decLimitedTestheader
-                  );
-                } else {
-                  setWrongPublicKey(true);
-                  setWrongPrivateKey(true);
-                  setIsTestingKeys(false);
-                }
-              }
-            }
-          }
-        } catch {
-          setKeysErrorMessage(t("invalid_keys_input"));
-          setIsTestingKeys(false);
-        }
-      }).catch(handleOperationError);
-    }
-  };
-
-  const limitedDecKeyGenerator = async (password: string, salt: ArrayBuffer, header: ArrayBuffer) => {
-    await _sodium.ready;
-    const sodium = _sodium;
-
-    // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
-    file = selectedFile;
-
-    const limitedDecSalt = new Uint8Array(salt);
-    const limitedDecHeader = new Uint8Array(header);
-
-    const limitedDecKey = sodium.crypto_pwhash(
-      sodium.crypto_secretstream_xchacha20poly1305_KEYBYTES,
-      password,
-      limitedDecSalt,
-      sodium.crypto_pwhash_OPSLIMIT_INTERACTIVE,
-      sodium.crypto_pwhash_MEMLIMIT_INTERACTIVE,
-      sodium.crypto_pwhash_ALG_ARGON2ID13
-    );
-
-    const limitedDecState =
-      sodium.crypto_secretstream_xchacha20poly1305_init_pull(
-        limitedDecHeader,
-        limitedDecKey
-      );
-    sodium.memzero(limitedDecKey);
-
-    if (!limitedDecState) {
-      handleOperationError();
-      return;
-    }
-    return startLimitedDecryption("secretKey", limitedDecState);
-  };
-
-  const startLimitedDecryption = async (method: EncryptionMethod, decState: StateAddress) => {
-    setIsDecrypting(true);
-    setOperationError(false);
-    // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
-    limitedDecFileBuff = null;
+    setKeysErrorMessage(null);
+    setWrongPassword(false);
+    setWrongPublicKey(false);
+    setWrongPrivateKey(false);
+    const passwordMode = format === "v2_symmetric";
+    const credentials: Credentials = passwordMode
+      ? { method: "secretKey", password: enteredPassword }
+      : { method: "publicKey", privateKey: enteredPrivateKey, publicKey: enteredPublicKey };
+    setIsTestingPassword(passwordMode);
+    setIsTestingKeys(!passwordMode);
+    output.current = null;
     try {
-      if (!selectedFile) throw new Error("No file selected");
-      // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
-      limitedDecFileBuff = await decryptFile(
-        _sodium, selectedFile, decState, method === "secretKey" ? 51 : 35, CHUNK_SIZE
-      );
-      handleFinishedDecryption();
+      await sodium.ready;
+      const fields = await readHeader(selectedFile, format);
+      const start = bodyOffset[format];
+      const first = await selectedFile.slice(start, start + encryptedChunkSize(format)).arrayBuffer();
+      try {
+        if (!checkFirstChunk(sodium, credentials, fields, first)) throw new Error("Invalid credentials");
+      } catch {
+        if (passwordMode) setWrongPassword(true);
+        else setKeysErrorMessage(t("invalid_keys_input"));
+        return;
+      }
+      setIsTestingPassword(false);
+      setIsTestingKeys(false);
+      setIsDecrypting(true);
+      const stream = startDecryption(sodium, credentials, fields);
+      output.current = await decryptFile(sodium, selectedFile, stream, start);
+      handleNext();
     } catch {
       handleOperationError();
+    } finally {
+      setIsTestingPassword(false);
+      setIsTestingKeys(false);
+      setIsDecrypting(false);
     }
-  };
-
-  const handleFinishedDecryption = () => {
-    handleNext();
-    setIsDecrypting(false);
   };
 
   const handleDecryptedFileDownload = () => {
@@ -473,13 +219,13 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
     if (typeof document === "undefined") {
       return;
     }
-    if (!selectedFile || !limitedDecFileBuff) {
+    if (!selectedFile || !output.current) {
       handleOperationError();
       return;
     }
     const fileName = formatName(selectedFile.name);
 
-    const blob = new Blob(limitedDecFileBuff as BlobPart[]);
+    const blob = new Blob(output.current as BlobPart[]);
 
     downloadBlob(blob, fileName);
   };
@@ -494,7 +240,7 @@ const LimitedDecryptionPanel = ({ active = true }: LimitedDecryptionPanelProps) 
     }
   }, [query.publicKey, query.tab]);
   return <FileWorkflow
-    direction="decrypt" active={active} step={activeStep} done={activeStep === 2} buffered
+    direction="decrypt" legacy={format === "v2_asymmetric"} active={active} step={activeStep} done={activeStep === 2} buffered
     files={selectedFile ? [selectedFile] : []} onFiles={selected => handleLimitedFileInput(selected[0])} onRemove={removeFile} onFileContinue={checkFile}
     method={decryptionMethod} password={enteredPassword} onPassword={handlePasswordInput}
     publicKey={enteredPublicKey} privateKey={enteredPrivateKey} onPublicKey={handlePublicKeyInput} onPrivateKey={handlePrivateKeyInput}
