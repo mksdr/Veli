@@ -72,6 +72,49 @@ test("cancelling a real page exit keeps streaming encryption alive", async ({ pa
   await expect(page.getByRole("heading", { name: "Your files are encrypted", exact: true })).toBeVisible();
 });
 
+test("unmounting buffered encryption stops after the pending read and wipes its plaintext", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Exercise a client-side navigation with a pending file read");
+  await page.addInitScript(() => {
+    ServiceWorkerContainer.prototype.register = async () => {
+      throw new DOMException("Registration denied", "SecurityError");
+    };
+  });
+  await page.goto("/");
+  const panel = page.locator("#simple-tabpanel-0");
+  const input = panel.locator("#enc-file");
+  await expect(input).toHaveJSProperty("multiple", false);
+  await input.evaluate(element => {
+    // Simulate a multi-chunk file without allocating 64 MiB for the first read.
+    const file = new File([], "pending.bin");
+    Object.defineProperty(file, "size", { value: 64 * 1024 * 1024 + 1 });
+    window.reads = 0;
+    file.slice = () => ({
+      async arrayBuffer() {
+        if (++window.reads === 1) await new Promise(resolve => { window.resumeRead = resolve; });
+        window.plaintext = Uint8Array.of(42);
+        return window.plaintext.buffer;
+      },
+    });
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    element.files = transfer.files;
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await panel.getByRole("button", { name: "Set a password", exact: true }).click();
+  const { encKeys } = await participants();
+  await panel.getByRole("button", { name: "Use public keys · Advanced", exact: true }).click();
+  await panel.getByPlaceholder("Enter recipient's public key").fill(encKeys.publicKey);
+  await panel.getByPlaceholder("Enter your private key").fill(encKeys.privateKey);
+  await panel.getByRole("button", { name: "Review encryption", exact: true }).click();
+  await panel.getByRole("button", { name: "Encrypt file", exact: true }).click();
+  await page.waitForFunction(() => !!window.resumeRead);
+  await page.evaluate(() => window.next.router.push("/generate-keys/"));
+  await expect(panel).toHaveCount(0);
+  await page.evaluate(() => window.resumeRead());
+  await page.waitForFunction(() => window.plaintext?.[0] === 0);
+  expect(await page.evaluate(() => window.reads)).toBe(1);
+});
+
 test("blocked storage still loads and encrypts", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(window, "localStorage", {
     get() { throw new DOMException("Blocked", "SecurityError"); },

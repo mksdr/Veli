@@ -7,15 +7,33 @@ import { getTranslations as t } from "../../../locales";
 import { generatePassword, generatePassPhrase } from "../../utils/generatePassword";
 import { computePublicKey } from "../../utils/computePublicKey";
 import { downloadBlob } from "../../utils/downloadBlob";
-import { encryptChunk, startEncryption, validateEncryptionKeys } from "../../utils/fileCrypto";
+import { encryptChunk, startEncryption, validateEncryptionKeys, type Encryption } from "../../utils/fileCrypto";
 import { MAX_FILE_SIZE, CHUNK_SIZE } from "../../config/Constants";
 
 export interface LimitedEncryptionPanelProps {
   active?: boolean;
 }
 
+interface BufferedEncryption {
+  stream?: Encryption;
+  chunks: Uint8Array[];
+}
+
+function releaseEncryption(job: BufferedEncryption) {
+  if (job.stream?.signer) sodium.memzero(job.stream.signer.key);
+  job.stream = undefined;
+  job.chunks = [];
+}
+
 const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) => {
   const output = useRef<Uint8Array[] | null>(null);
+  const activeJob = useRef<BufferedEncryption | null>(null);
+  useEffect(() => () => {
+    if (activeJob.current) releaseEncryption(activeJob.current);
+    activeJob.current = null;
+    output.current = null;
+  }, []);
+
   const [operationError, setOperationError] = useState(false);
   const handleOperationError = () => {
     output.current = null;
@@ -158,37 +176,43 @@ const LimitedEncryptionPanel = ({ active = true }: LimitedEncryptionPanelProps) 
   };
 
   const handleEncryptionRequest = async () => {
+    if (activeJob.current) return;
+    const job: BufferedEncryption = { chunks: [] };
+    activeJob.current = job;
     setOperationError(false);
     setIsEncrypting(true);
     output.current = null;
     try {
       await sodium.ready;
+      if (activeJob.current !== job) return;
       if (!selectedFile) throw new Error("Missing file");
-      const stream = startEncryption(sodium, encryptionMethod === "secretKey"
+      job.stream = startEncryption(sodium, encryptionMethod === "secretKey"
         ? { method: "secretKey", password: enteredPassword }
         : { method: "publicKey", privateKey: enteredPrivateKey, publicKey: enteredPublicKey });
-      try {
-        const chunks = [stream.prefix];
-        for (let offset = 0; ; offset += CHUNK_SIZE) {
-          const end = Math.min(offset + CHUNK_SIZE, selectedFile.size);
-          const last = end === selectedFile.size;
-          const chunk = new Uint8Array(await selectedFile.slice(offset, end).arrayBuffer());
-          try {
-            chunks.push(encryptChunk(sodium, stream, chunk, last));
-          } finally {
-            sodium.memzero(chunk);
-          }
-          if (last) break;
+      job.chunks.push(job.stream.prefix);
+      for (let offset = 0; ; offset += CHUNK_SIZE) {
+        const end = Math.min(offset + CHUNK_SIZE, selectedFile.size);
+        const last = end === selectedFile.size;
+        const chunk = new Uint8Array(await selectedFile.slice(offset, end).arrayBuffer());
+        try {
+          // Blob.arrayBuffer() cannot be cancelled. Wipe late reads without encrypting them.
+          if (activeJob.current !== job) return;
+          job.chunks.push(encryptChunk(sodium, job.stream, chunk, last));
+        } finally {
+          sodium.memzero(chunk);
         }
-        output.current = chunks;
-        handleNext();
-      } finally {
-        if (stream.signer) sodium.memzero(stream.signer.key);
+        if (last) break;
       }
+      output.current = job.chunks;
+      handleNext();
     } catch {
-      handleOperationError();
+      if (activeJob.current === job) handleOperationError();
     } finally {
-      setIsEncrypting(false);
+      if (activeJob.current === job) {
+        releaseEncryption(job);
+        activeJob.current = null;
+        setIsEncrypting(false);
+      }
     }
   };
 
