@@ -155,7 +155,7 @@ Settings offers English and Korean. Changing language clears current inputs and 
 
 ### File Signature
 
-The first 11 bytes identify the format. Always wait for complete verification. A recognizable header alone cannot establish authenticity.
+The first 11 bytes identify hat.sh v2 and Veli-PQC-01 files. Veli recognizes the unsupported v1 format by its full 22-byte marker. Always wait for complete verification. A recognizable header alone cannot establish authenticity.
 
 ### Safari and Mobile Browsers
 

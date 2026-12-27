@@ -36,7 +36,9 @@ Both modes use libsodium secretstream XChaCha20-Poly1305 with a 32-byte key, 64 
 
 ## Migration runbook
 
-1. Retain existing backups and verify the original sender's public key. Open each v2 file with that public key and the original recipient's private key. Wait for complete verification.
+These steps apply only to v2 public-key files. Password files remain compatible with v2 and need no migration.
+
+1. Retain existing backups and verify the original sender's public key. Open each v2 public-key file with that public key and the original recipient's private key. Wait for complete verification.
 2. Both people generate a new identity. Protect each unencrypted `veli1.private` file. Exchange only `veli1.public` files or their full text and compare fingerprints over a trusted channel.
 3. Encrypt the verified plaintext for the intended recipient. The new signer is whoever performs this step. To retain the original sender's identity, that person must sign the new copy.
 4. Open the new copy with the new recipient private key and the new sender public key. Compare contents with the original. Secure any plaintext exports. Migration does not retroactively protect previously distributed copies.
