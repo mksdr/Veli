@@ -27,11 +27,15 @@ export function Fingerprint({ value }: { value: string }) {
   </Typography> : null;
 }
 
-export default function PublicKeyExport({ value }: { value: string }) {
+export default function PublicKeyExport({ value, onDownload }: { value: string; onDownload?: () => void }) {
+  const download = () => {
+    downloadBlob(new Blob([value], { type: "text/plain" }), "veli1.public");
+    onDownload?.();
+  };
   return <>
     <Fingerprint key={value} value={value} />
     <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-      <Button variant="outlined" onClick={() => downloadBlob(new Blob([value], { type: "text/plain" }), "veli1.public")}>
+      <Button variant="outlined" onClick={download}>
         {t("download_public_key")}
       </Button>
       <CopyButton value={value} label={t("copy_public_key")} success={t("public_key_copied")} />

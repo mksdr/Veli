@@ -109,6 +109,7 @@ export default function FileWorkflow({ direction, active, step, done, buffered =
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset sensitive visibility and download UI when the externally controlled workflow step changes.
     setVisible(false);
     setDownloadRequested(false);
+    setExportError(false);
   }, [active, step, done]);
   useEffect(() => {
     if (!active) return;
@@ -294,7 +295,7 @@ export default function FileWorkflow({ direction, active, step, done, buffered =
           {encrypt && usesPublicKeys && <>
             <Alert severity="info">{t("after_enc_note_one")}</Alert>
             <Button variant="outlined" disabled={exportPending} onClick={createSenderKey}>{t("share_public_key")}</Button>
-            {exportError && <Alert severity="error">{t("invalid_keys_input")}</Alert>}
+            {exportError && <Alert severity="error">{t("public_key_export_error")}</Alert>}
             {senderKey && <PublicKeyExport value={senderKey} />}
           </>}
           <Divider /><Button onClick={onReset} variant={buffered ? "outlined" : "contained"}>{t("start_again")}</Button>

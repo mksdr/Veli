@@ -26,7 +26,7 @@ export default function KeysGeneration({ opened = false, onUsePrivateKey }: Keys
   useWorkflowStatus(id, pending, !!keys);
   const generate = async () => {
     setReplace(false); setPending(true); setError(false); setVisible(false);
-    try { setKeys(await generateAsymmetricKeys()); }
+    try { setKeys(await generateAsymmetricKeys()); setRequested(false); }
     catch { setError(true); }
     finally { setPending(false); }
   };
@@ -41,7 +41,7 @@ export default function KeysGeneration({ opened = false, onUsePrivateKey }: Keys
       <Button className="keyPairGenerateBtn" variant="outlined" disabled={pending} onClick={() => keys ? setReplace(true) : generate()}>{t(keys ? "generate_another_key_pair_button" : "generate_key_pair_button")}</Button>
       {keys && <>
         <TextField id="generatedPublicKey" label={t("public_key")} value={keys.publicKey} fullWidth InputProps={{ readOnly: true }} />
-        <PublicKeyExport value={keys.publicKey} />
+        <PublicKeyExport value={keys.publicKey} onDownload={() => setRequested(true)} />
         <TextField id="generatedPrivateKey" label={t("private_key")} value={keys.privateKey} type={visible ? "text" : "password"} fullWidth
           InputProps={{ readOnly: true, endAdornment: <InputAdornment position="end"><Tooltip title={t(visible ? "hide_private_key" : "show_private_key")}>
             <IconButton aria-label={t(visible ? "hide_private_key" : "show_private_key")} aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? <VisibilityOff /> : <Visibility />}</IconButton>

@@ -113,18 +113,21 @@ test("key backup, public-only sharing, and replacement confirmation preserve the
   await expect(privateInput).toHaveAttribute("type", "password");
   const publicKey = await publicInput.inputValue();
   const privateKey = await privateInput.inputValue();
-  const backup = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download Private Key", exact: true }).click();
-  const download = await backup;
-  expect(await download.failure()).toBeNull();
-  expect(await fs.readFile(await download.path(), "utf8")).toBe(privateKey);
   expect(publicKey).toMatch(/^veli1\.public\./);
   expect(privateKey).toMatch(/^veli1\.private\./);
+  const downloadStatus = page.getByRole("status").filter({ hasText: "Check your browser’s downloads to confirm the file was saved." });
+  await expect(downloadStatus).toBeHidden();
   const share = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download Public Key", exact: true }).click();
   const exported = await fs.readFile(await (await share).path(), "utf8");
   expect(exported).toBe(publicKey);
   expect(exported).not.toContain(privateKey);
+  await expect(downloadStatus).toBeVisible();
+  const backup = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download Private Key", exact: true }).click();
+  const download = await backup;
+  expect(await download.failure()).toBeNull();
+  expect(await fs.readFile(await download.path(), "utf8")).toBe(privateKey);
   await expect(page.getByText(/Compare this fingerprint/)).toBeVisible();
   await page.getByRole("button", { name: "Generate Another Pair", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
@@ -133,6 +136,7 @@ test("key backup, public-only sharing, and replacement confirmation preserve the
   await page.getByRole("dialog").getByRole("button", { name: "Create new keys", exact: true }).click();
   await expect(privateInput).not.toHaveValue(privateKey);
   await expect(privateInput).toHaveAttribute("type", "password");
+  await expect(downloadStatus).toBeHidden();
 });
 
 test("narrow layouts and dark mode keep the workflow usable", async ({ page }) => {

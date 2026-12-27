@@ -240,6 +240,7 @@ const en_US = {
   "copy_fallback_title": "Copy manually",
   "copy_fallback_help": "Select this text and use your device’s copy command.",
   "share_public_key": "Share your public key",
+  "public_key_export_error": "Could not export your public key. Try again or share your saved public key.",
   "loading": "Getting ready…",
   "language_restart_title": "Change language and start over?",
   "language_restart_description": "Changing language will clear selected files, passwords, keys, and results. Save any results first.",

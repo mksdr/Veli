@@ -242,6 +242,7 @@ const ko_KR: Translations = {
   "copy_fallback_title": "직접 복사해주세요",
   "copy_fallback_help": "내용을 선택하고 기기의 복사 기능을 사용해주세요.",
   "share_public_key": "내 공개키 공유하기",
+  "public_key_export_error": "공개키를 내보내지 못했어요. 다시 시도하거나 저장해 둔 공개키를 공유해주세요.",
   "loading": "준비하고 있어요…",
   "language_restart_title": "언어를 바꾸고 다시 시작할까요?",
   "language_restart_description": "언어를 바꾸면 선택한 파일, 비밀번호, 키, 결과가 지워져요. 필요한 결과를 먼저 저장해주세요.",
