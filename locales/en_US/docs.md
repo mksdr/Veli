@@ -44,7 +44,7 @@ Veli uses libsodium and `@noble/post-quantum`. [Technical details here](#technic
 
 ---
 
-Use Node.js 26 LTS (26.15.0), as pinned in `.nvmrc`. With nvm installed, clone the current Veli repository and install the locked dependencies:
+Use Node.js 26 LTS (26.15.1), as pinned in `.nvmrc`. With nvm installed, clone the current Veli repository and install the locked dependencies:
 
 ```bash
 git clone https://github.com/mksdr/Veli.git Veli
