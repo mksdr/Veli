@@ -19,8 +19,8 @@ mrtechtroid. Hatsmith was a fork of [hat.sh](https://github.com/sh-dv/hat.sh),
 created by sh-dv and its contributors. Their cryptographic implementation,
 file format, and open-source contributions form the foundation of Veli.
 
-Veli preserves the hat.sh v2 file signatures and 64 MiB chunk format while
-improving the interface and validation. Existing copyright notices and upstream
+Veli reads hat.sh v2 files and retains its password format and 64 MiB chunks.
+New public-key encryption uses Veli-PQC-01. Existing copyright notices and upstream
 credits are retained. The current project is
 [mksdr/Veli](https://github.com/mksdr/Veli).
 
@@ -28,15 +28,31 @@ credits are retained. The current project is
 
 - Password and public-key file encryption and decryption.
 - Random passwords and memorable word combinations.
-- Key-pair generation, private-key backup, and public-key links and QR codes.
+- Key-pair generation, private backups, public-key files, copy and fingerprints.
 - Password-strength guidance, recovery instructions, and manual copy fallback.
 - English and Korean interfaces and help, with light and dark themes.
 - Local processing without an account or server upload.
 
-Veli uses libsodium for XChaCha20-Poly1305 authenticated encryption, Argon2id
-password-based key derivation, and X25519 key exchange. Passwords and private
-keys are not saved in browser preferences. Keep them safe: losing the required
-password or private key prevents recovery of an encrypted file.
+Veli uses libsodium XChaCha20-Poly1305 secretstream for file contents and
+Argon2id for passwords. Public-key encryption uses X-Wing (ML-KEM-768 and
+X25519) with ML-DSA-65 signatures from `@noble/post-quantum`. The new format
+and implementation are pending independent review. See the [file and key
+specification](docs/pqc-format.md) and [rollout checklist](docs/pqc-roadmap.md).
+
+## Breaking change for public-key files
+
+- Both people must update Veli and generate new key pairs. Keep old keys.
+  An old X25519 key cannot be converted into a new identity.
+- Store the unencrypted `.private` backup securely. Share the `.public` file
+  or copy its full text. New public keys exceed single-QR capacity. Compare
+  fingerprints over a trusted channel. Both public keys allow third parties
+  to verify signatures on encrypted records.
+- New public-key files require the new reader. To migrate an old file, decrypt
+  it using the original sender public key and recipient private key. Encrypt
+  the verified plaintext with the new keys, then verify the new file before
+  retiring the original. The person re-encrypting signs the new copy.
+- Password files retain two-way hat.sh v2 compatibility. The app cannot
+  recover lost passwords or private keys.
 
 ## Usage
 
@@ -54,7 +70,7 @@ channel. Veli does not transfer files or credentials for you.
 
 ## Development and self-hosting
 
-Use Node.js 26 LTS (26.15.0), as pinned in `.nvmrc`. With nvm installed:
+Use Node.js 26 LTS (26.15.1), as pinned in `.nvmrc`. With nvm installed:
 
 ```sh
 git clone https://github.com/mksdr/Veli.git Veli

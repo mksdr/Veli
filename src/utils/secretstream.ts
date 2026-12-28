@@ -8,10 +8,14 @@ export function pullChunk(
   chunk: ArrayBuffer | Uint8Array,
   last: boolean,
 ): Uint8Array {
-  const result = sodium.crypto_secretstream_xchacha20poly1305_pull(state, new Uint8Array(chunk), null);
+  const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+  const result = sodium.crypto_secretstream_xchacha20poly1305_pull(state, bytes, null);
   const expected = last
     ? sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL
     : sodium.crypto_secretstream_xchacha20poly1305_TAG_MESSAGE;
-  if (!result || result.tag !== expected) throw new Error("Invalid or incomplete encrypted file");
+  if (!result || result.tag !== expected) {
+    if (result) sodium.memzero(result.message);
+    throw new Error("Invalid or incomplete encrypted file");
+  }
   return result.message;
 }

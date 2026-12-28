@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { Alert, Box, Button, IconButton, InputAdornment, Stack, TextField, Tooltip } from "@mui/material";
 import Visibility from "@mui/icons-material/Visibility";
 import VisibilityOff from "@mui/icons-material/VisibilityOff";
+import { Fingerprint } from "./PublicKey";
 import { getTranslations as t } from "../../../locales";
 
 export interface KeyFieldsProps {
@@ -34,6 +35,7 @@ export default function KeyFields({ direction, publicKey, privateKey, onPublicKe
       value={publicKey || ""} onChange={event => onPublicKey(event.target.value)} fullWidth required disabled={disabled}
       error={!!publicKeyError} helperText={t(publicKeyError ? "wrong_public_key" : direction === "encrypt" ? "public_key_help_enc" : "public_key_help_dec")}
       inputProps={{ spellCheck: false, autoCapitalize: "none", autoComplete: "off" }} />
+    {publicKey && <Fingerprint key={publicKey} value={publicKey} />}
     <Box><input ref={publicInput} id={`${id}-public`} hidden type="file" accept=".public,text/plain" onChange={event => { load(event.target.files?.[0], onPublicKey); event.target.value = ""; }} />
       <Button variant="outlined" disabled={disabled} onClick={() => publicInput.current?.click()}>{t("load_public_key")}</Button></Box>
     <TextField id={`${direction}-private-key-input`} label={t("private_key")} placeholder={t(direction === "encrypt" ? "enter_private_key_enc" : "enter_private_key_dec")}

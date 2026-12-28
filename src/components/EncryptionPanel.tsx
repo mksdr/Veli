@@ -95,7 +95,7 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
 
   const [isDownloading, setIsDownloading] = useState(false);
 
-  const [shareableLink, setShareableLink] = useState<string | undefined>();
+  const [senderKey, setSenderKey] = useState<string | undefined>();
 
   const [pkAlert, setPkAlert] = useState(false);
 
@@ -150,7 +150,7 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
     setKeysErrorMessage(null);
     setShortPasswordError(false);
     setIsDownloading(false);
-    setShareableLink(undefined);
+    setSenderKey(undefined);
     setPkAlert(false);
     // eslint-disable-next-line react-hooks/globals -- This callback updates legacy processing state on user/worker events, never during render.
     file = null;
@@ -365,11 +365,9 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
     }).catch(() => { if (currentOperation === operationId) handleOperationError(); });
   };
 
-  const createShareableLink = async () => {
+  const createSenderKey = async () => {
     if (!enteredPrivateKey) throw new Error("Missing private key");
-    const pk = await computePublicKey(enteredPrivateKey);
-    const link = window.location.origin + "/?tab=decryption&publicKey=" + encodeURIComponent(pk);
-    setShareableLink(link);
+    setSenderKey(await computePublicKey(enteredPrivateKey));
   };
 
   useEffect(() => {
@@ -492,7 +490,7 @@ export default function EncryptionPanel({ active = true }: EncryptionPanelProps)
     checking={false} testing={isTestingKeys} processing={isDownloading} currentFile={currentFileIndex}
     onCredentialContinue={handleMethodStep} onBack={handleBack} onReset={handleReset}
     rootProps={getRootProps()} isDragActive={isDragActive} publicKeyNotice={pkAlert}
-    onMethod={handleMethodChange} onGenerate={generatedPassword} shareableLink={shareableLink} onCreateLink={createShareableLink}
+    onMethod={handleMethodChange} onGenerate={generatedPassword} senderKey={senderKey} onExportKey={createSenderKey}
     onExecute={handleEncryptedFilesDownload} onCancel={handleReset}
   />;
 }

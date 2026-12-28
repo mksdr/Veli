@@ -3,6 +3,17 @@ const fs = require("node:fs/promises");
 const password = "Browser-test-password-123!";
 const plaintext = Buffer.from("Veli browser round trip: 한글 🔐\n");
 
+const words = new Set(Object.values(require("../../src/helpers/eef_word_list.json")));
+
+// A dictionary entry such as "drop-down" can itself contain the separator.
+function isPassphrase(value, count = 5) {
+  if (count === 1) return words.has(value);
+  for (let i = value.indexOf("-"); i !== -1; i = value.indexOf("-", i + 1)) {
+    if (words.has(value.slice(0, i)) && isPassphrase(value.slice(i + 1), count - 1)) return true;
+  }
+  return false;
+}
+
 async function contents(download) {
   expect(await download.failure()).toBeNull();
   return fs.readFile(await download.path());
@@ -75,4 +86,4 @@ async function decrypt(page, encrypted, path = "/", keys, navigate = true) {
   return panel;
 }
 
-module.exports = { selectFile, contents, encrypt, decrypt, plaintext, password };
+module.exports = { isPassphrase, selectFile, contents, encrypt, decrypt, plaintext, password };

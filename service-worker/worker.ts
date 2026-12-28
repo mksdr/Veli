@@ -1,7 +1,9 @@
+import { WORKER_PROTOCOL } from "../src/utils/workerProtocol.ts";
 import type Sodium from "libsodium-wrappers-sumo";
-import type { StateAddress } from "libsodium-wrappers-sumo";
-import { pullChunk } from "../src/utils/secretstream.ts";
-import type { WorkerConfig } from "./config.ts";
+import {
+  checkFirstChunk, decryptChunk, encryptChunk, startDecryption, startEncryption, validateEncryptionKeys,
+  type Credentials, type Decryption, type Encryption, type HeaderFields,
+} from "../src/utils/fileCrypto.ts";
 
 export interface WorkerClient {
   id: string;
@@ -22,7 +24,6 @@ export type WorkerCommand =
   | "pingSW"
   | "prepareFileNameEnc"
   | "prepareFileNameDec"
-  | "checkFile"
   | "requestTestDecryption"
   | "requestEncKeyPair"
   | "requestDecKeyPair"
@@ -35,7 +36,7 @@ export type WorkerCommand =
   | "decryptRestOfChunks"
   | "cancelOperation";
 
-export interface WorkerMessageData {
+export interface WorkerMessageData extends HeaderFields {
   cmd: WorkerCommand;
   operationId?: string;
   requestId?: string;
@@ -44,10 +45,6 @@ export interface WorkerMessageData {
   password?: string;
   privateKey?: string;
   publicKey?: string;
-  signature?: BufferSource;
-  legacy?: BufferSource;
-  salt?: ArrayBuffer | ArrayLike<number>;
-  header?: ArrayBuffer | ArrayLike<number>;
   decFileBuff?: ArrayBuffer | ArrayLike<number>;
   chunk?: ArrayBuffer | Uint8Array;
   last?: boolean;
@@ -80,21 +77,20 @@ interface WorkerJob {
   rejectStream: (reason?: unknown) => void;
   resume?: (() => void) | null;
   timer?: ReturnType<typeof setTimeout>;
-  state?: StateAddress | null;
-  salt?: Uint8Array | null;
-  header?: Uint8Array | null;
+  encryption?: Encryption;
+  decryption?: Decryption;
   queue?: Promise<void>;
 }
 
-interface SessionKeys {
-  sharedRx: Uint8Array;
-  sharedTx: Uint8Array;
+function credentials(data: WorkerMessageData): Credentials {
+  return data.cmd === "requestEncKeyPair" || data.cmd === "requestDecKeyPair"
+    ? { method: "publicKey", privateKey: data.privateKey, publicKey: data.publicKey }
+    : { method: "secretKey", password: data.password };
 }
 
 export function installWorker(
   scope: WorkerScope,
   sodium: typeof Sodium,
-  config: WorkerConfig,
   streamTimeoutMs = 30000,
 ): void {
   const jobs = new Map<string, WorkerJob>();
@@ -103,16 +99,12 @@ export function installWorker(
       ...data,
       ...(job ? { operationId: job.id, kind: job.kind } : {}),
     });
-  const erase = (...buffers: Array<Uint8Array | null | undefined>) =>
-    buffers.forEach(buffer => {
-      if (buffer instanceof Uint8Array) sodium.memzero(buffer);
-    });
   const release = (job: WorkerJob) => {
     clearTimeout(job.timer);
     jobs.delete(job.id);
-    job.state = null;
-    job.salt = null;
-    job.header = null;
+    if (job.encryption?.signer) sodium.memzero(job.encryption.signer.key);
+    job.encryption = undefined;
+    job.decryption = undefined;
   };
   const fail = (job: WorkerJob) => {
     if (!jobs.has(job.id)) return;
@@ -169,30 +161,6 @@ export function installWorker(
     job.controller.enqueue(bytes);
   }
 
-  function derivePassword(password: string, salt: Uint8Array): Uint8Array {
-    return sodium.crypto_pwhash(
-      sodium.crypto_secretstream_xchacha20poly1305_KEYBYTES, password, salt,
-      sodium.crypto_pwhash_OPSLIMIT_INTERACTIVE,
-      sodium.crypto_pwhash_MEMLIMIT_INTERACTIVE,
-      sodium.crypto_pwhash_ALG_ARGON2ID13
-    );
-  }
-
-  function keyPair(privateKey: string, publicKey: string, encrypt: boolean): SessionKeys {
-    let secret: Uint8Array | undefined;
-    try {
-      secret = sodium.from_base64(privateKey);
-      const publicBytes = sodium.from_base64(publicKey);
-      if (secret.length !== sodium.crypto_kx_SECRETKEYBYTES ||
-          publicBytes.length !== sodium.crypto_kx_PUBLICKEYBYTES) throw new Error("Invalid keys");
-      const ownPublic = sodium.crypto_scalarmult_base(secret);
-      if (sodium.memcmp(ownPublic, publicBytes)) throw new Error("Same key pair");
-      return encrypt
-        ? sodium.crypto_kx_client_session_keys(ownPublic, secret, publicBytes)
-        : sodium.crypto_kx_server_session_keys(ownPublic, secret, publicBytes);
-    } finally { erase(secret); }
-  }
-
   function prepare(client: WorkerClient, data: WorkerMessageData): void {
     const kind = data.cmd === "prepareFileNameEnc" ? "encryption" : "decryption";
     for (const job of jobs.values()) {
@@ -226,108 +194,56 @@ export function installWorker(
   }
 
   function validate(client: WorkerClient, data: WorkerMessageData): void {
-    if (data.cmd === "checkFile") {
-      const signature = config.decoder.decode(data.signature);
-      reply(client, { reply: signature === config.sigCodes.v2_symmetric ? "secretKeyEncryption"
-        : signature === config.sigCodes.v2_asymmetric ? "publicKeyEncryption"
-        : config.decoder.decode(data.legacy) === config.sigCodes.v1 ? "oldVersion" : "badFile" });
-      return;
-    }
-    let key: Uint8Array | undefined;
-    let pair: SessionKeys | undefined;
     try {
       if (data.cmd === "requestEncKeyPair") {
-        if (!data.privateKey || !data.publicKey) throw new Error("Missing keys");
-        pair = keyPair(data.privateKey, data.publicKey, true);
+        validateEncryptionKeys(sodium, data.privateKey, data.publicKey);
         reply(client, { reply: "goodKeyPair" });
       } else {
-        if (data.cmd === "requestTestDecryption") {
-          if (config.decoder.decode(data.signature) !== config.sigCodes.v2_symmetric) throw new Error("Invalid signature");
-          if (typeof data.password !== "string" || !data.salt) throw new Error("Missing credentials");
-          key = derivePassword(data.password, new Uint8Array(data.salt));
-        } else {
-          if (!data.privateKey || !data.publicKey) throw new Error("Missing keys");
-          pair = keyPair(data.privateKey, data.publicKey, false);
-          key = pair.sharedRx;
-        }
-        if (!data.header || !data.decFileBuff) throw new Error("Missing encrypted payload");
-        const state = sodium.crypto_secretstream_xchacha20poly1305_init_pull(new Uint8Array(data.header), key);
-        const result = sodium.crypto_secretstream_xchacha20poly1305_pull(state, new Uint8Array(data.decFileBuff), null);
-        reply(client, { reply: result ? "readyToDecrypt"
+        if (!data.decFileBuff) throw new Error("Missing encrypted payload");
+        const ok = checkFirstChunk(sodium, credentials(data), data, data.decFileBuff);
+        reply(client, { reply: ok ? "readyToDecrypt"
           : data.cmd === "requestTestDecryption" ? "wrongPassword" : "wrongDecKeys" });
-        if (result) erase(result.message);
       }
     } catch {
       reply(client, { reply: data.cmd === "requestEncKeyPair" ? "wrongKeyInput"
         : data.cmd === "requestTestDecryption" ? "wrongPassword" : "wrongDecKeyInput" });
-    } finally { erase(key, pair?.sharedRx, pair?.sharedTx); }
+    }
   }
 
   async function process(job: WorkerJob, data: WorkerMessageData): Promise<void> {
     const client = job.client;
-    let key: Uint8Array | undefined;
-    let pair: SessionKeys | undefined;
-    try {
-      if (data.cmd === "requestEncryption" || data.cmd === "requestEncKeyPair") {
-        if (job.kind !== "encryption" || job.state) throw new Error("Invalid operation");
-        if (data.cmd === "requestEncryption") {
-          if (typeof data.password !== "string") throw new Error("Missing password");
-          job.salt = sodium.randombytes_buf(sodium.crypto_pwhash_SALTBYTES);
-          key = derivePassword(data.password, job.salt);
-        } else {
-          if (!data.privateKey || !data.publicKey) throw new Error("Missing keys");
-          pair = keyPair(data.privateKey, data.publicKey, true);
-          key = pair.sharedTx;
-        }
-        const result = sodium.crypto_secretstream_xchacha20poly1305_init_push(key);
-        job.state = result.state;
-        job.header = result.header;
-        reply(client, { reply: pair ? "keyPairReady" : "keysGenerated" }, job);
-        return;
-      }
-      if (data.cmd === "requestDecryption" || data.cmd === "requestDecKeyPair") {
-        if (job.kind !== "decryption" || job.state) throw new Error("Invalid operation");
-        if (data.cmd === "requestDecryption") {
-          if (config.decoder.decode(data.signature) !== config.sigCodes.v2_symmetric) throw new Error("Invalid signature");
-          if (typeof data.password !== "string" || !data.salt) throw new Error("Missing credentials");
-          key = derivePassword(data.password, new Uint8Array(data.salt));
-        } else {
-          if (!data.privateKey || !data.publicKey) throw new Error("Missing keys");
-          pair = keyPair(data.privateKey, data.publicKey, false);
-          key = pair.sharedRx;
-        }
-        if (!data.header) throw new Error("Missing header");
-        job.state = sodium.crypto_secretstream_xchacha20poly1305_init_pull(new Uint8Array(data.header), key);
-        reply(client, { reply: pair ? "decKeyPairGenerated" : "decKeysGenerated" }, job);
-        return;
-      }
-      if (!job.state || typeof data.last !== "boolean" || !data.chunk) throw new Error("Invalid operation");
-      const first = data.cmd.endsWith("FirstChunk");
-      if (first === job.started) throw new Error("Invalid chunk order");
-      job.started = true;
-      if (job.kind === "encryption") {
-        if (!["encryptFirstChunk", "asymmetricEncryptFirstChunk", "encryptRestOfChunks"].includes(data.cmd)) throw new Error("Invalid operation");
-        if (first) {
-          if (!job.header) throw new Error("Missing header");
-          await write(job, config.encoder.encode(job.salt ? config.sigCodes.v2_symmetric : config.sigCodes.v2_asymmetric));
-          if (job.salt) await write(job, job.salt);
-          await write(job, job.header);
-        }
-        const tag = data.last ? sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL : sodium.crypto_secretstream_xchacha20poly1305_TAG_MESSAGE;
-        await write(job, sodium.crypto_secretstream_xchacha20poly1305_push(job.state, new Uint8Array(data.chunk), null, tag));
-      } else {
-        if (!["decryptFirstChunk", "decryptRestOfChunks"].includes(data.cmd)) throw new Error("Invalid operation");
-        await write(job, pullChunk(sodium, job.state, data.chunk, data.last));
-      }
-      if (data.last) {
-        if (!job.controller) throw new Error("Download cancelled");
-        job.controller.close();
-        reply(client, { reply: `${job.kind}Finished` }, job);
-        release(job);
-      } else {
-        reply(client, { reply: job.kind === "encryption" ? "continueEncryption" : "continueDecryption" }, job);
-      }
-    } finally { erase(key, pair?.sharedRx, pair?.sharedTx); }
+    if (data.cmd === "requestEncryption" || data.cmd === "requestEncKeyPair") {
+      if (job.kind !== "encryption" || job.encryption) throw new Error("Invalid operation");
+      job.encryption = startEncryption(sodium, credentials(data));
+      reply(client, { reply: data.cmd === "requestEncKeyPair" ? "keyPairReady" : "keysGenerated" }, job);
+      return;
+    }
+    if (data.cmd === "requestDecryption" || data.cmd === "requestDecKeyPair") {
+      if (job.kind !== "decryption" || job.decryption) throw new Error("Invalid operation");
+      job.decryption = startDecryption(sodium, credentials(data), data);
+      reply(client, { reply: data.cmd === "requestDecKeyPair" ? "decKeyPairGenerated" : "decKeysGenerated" }, job);
+      return;
+    }
+    if (typeof data.last !== "boolean" || !data.chunk) throw new Error("Invalid operation");
+    const first = data.cmd.endsWith("FirstChunk");
+    if (first === job.started) throw new Error("Invalid chunk order");
+    job.started = true;
+    if (job.encryption && ["encryptFirstChunk", "asymmetricEncryptFirstChunk", "encryptRestOfChunks"].includes(data.cmd)) {
+      if (first) await write(job, job.encryption.prefix);
+      await write(job, encryptChunk(sodium, job.encryption, new Uint8Array(data.chunk), data.last));
+    } else if (job.decryption && ["decryptFirstChunk", "decryptRestOfChunks"].includes(data.cmd)) {
+      await write(job, decryptChunk(sodium, job.decryption, new Uint8Array(data.chunk), data.last));
+    } else {
+      throw new Error("Invalid operation");
+    }
+    if (data.last) {
+      if (!job.controller) throw new Error("Download cancelled");
+      job.controller.close();
+      reply(client, { reply: `${job.kind}Finished` }, job);
+      release(job);
+    } else {
+      reply(client, { reply: job.kind === "encryption" ? "continueEncryption" : "continueDecryption" }, job);
+    }
   }
 
   scope.addEventListener("message", event => {
@@ -337,7 +253,7 @@ export function installWorker(
       const data = event.data;
       if (!client?.id || !data || typeof data.cmd !== "string") return;
       if (data.cmd === "getProtocolVersion") {
-        event.ports?.[0]?.postMessage({ version: 1 });
+        event.ports?.[0]?.postMessage({ version: WORKER_PROTOCOL });
         return;
       }
       if (data.cmd === "pingSW") return;
@@ -345,7 +261,7 @@ export function installWorker(
         prepare(client, data);
         return;
       }
-      if (data.cmd === "checkFile" || data.cmd === "requestTestDecryption" ||
+      if (data.cmd === "requestTestDecryption" ||
           (["requestEncKeyPair", "requestDecKeyPair"].includes(data.cmd) && data.mode === "test")) {
         validate(client, data);
         return;

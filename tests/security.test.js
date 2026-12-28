@@ -9,10 +9,6 @@ const { registerWorker, waitForWorkerControl, watchWorkerProtocol } = require(".
 const { getStoredValue, setStoredValue } = require("../src/utils/storage.ts");
 const { formatName } = require("../src/helpers/formatName.ts");
 
-const config = {
-  encoder: new TextEncoder(), decoder: new TextDecoder(),
-  sigCodes: { v1: "Encrypted Using Hat.sh", v2_symmetric: "zDKO6XYXioc", v2_asymmetric: "hTWKbfoikeg" },
-};
 before(async () => { await sodium.ready; });
 
 test("retains the Argon2id parameters and file constants used by existing files", () => {
@@ -26,7 +22,7 @@ test("retains the Argon2id parameters and file constants used by existing files"
 });
 
 for (const mode of ["password", "public-key"]) {
-  test(`${mode} worker files are compatible with 0.7.10 in both directions`, async () => {
+  test(mode === "password" ? "password files retain two-way 0.7.10 compatibility" : "0.7.10 public keys are read-only", async () => {
     const password = "Legacy-password-한글-123!";
     const keys = mode === "public-key" ? { sender: sodium.crypto_kx_keypair(), receiver: sodium.crypto_kx_keypair() } : null;
     const cases = [Buffer.alloc(0), Buffer.from("Legacy file: 한글 🔐")];
@@ -44,23 +40,28 @@ for (const mode of ["password", "public-key"]) {
         cmd: "requestEncKeyPair", privateKey: sodium.to_base64(keys.sender.privateKey),
         publicKey: sodium.to_base64(keys.receiver.publicKey), operationId: enc.operationId,
       } : { cmd: "requestEncryption", password, operationId: enc.operationId });
-      assert.equal(client.messages.at(-1).reply, keys ? "keyPairReady" : "keysGenerated");
-      const encryptedBody = h.fetch(enc.downloadUrl).arrayBuffer();
-      for (let offset = 0; offset < plaintext.length || offset === 0; offset += chunkSize) {
-        const end = Math.min(offset + chunkSize, plaintext.length);
-        await h.send(client, {
-          cmd: offset === 0 ? keys ? "asymmetricEncryptFirstChunk" : "encryptFirstChunk" : "encryptRestOfChunks",
-          chunk: plaintext.subarray(offset, end), last: end === plaintext.length, operationId: enc.operationId,
-        });
+      if (keys) {
+        assert.equal(client.messages.at(-1).reply, "operationError");
+        assert.equal(h.fetch(enc.downloadUrl).status, 404);
+      } else {
+        assert.equal(client.messages.at(-1).reply, "keysGenerated");
+        const encryptedBody = h.fetch(enc.downloadUrl).arrayBuffer();
+        for (let offset = 0; offset < plaintext.length || offset === 0; offset += chunkSize) {
+          const end = Math.min(offset + chunkSize, plaintext.length);
+          await h.send(client, {
+            cmd: offset === 0 ? "encryptFirstChunk" : "encryptRestOfChunks",
+            chunk: plaintext.subarray(offset, end), last: end === plaintext.length, operationId: enc.operationId,
+          });
+        }
+        assert.deepEqual(await decryptLegacy(new Uint8Array(await encryptedBody), password, keys), plaintext);
       }
-      assert.deepEqual(await decryptLegacy(new Uint8Array(await encryptedBody), password, keys), plaintext);
 
       const legacy = await encryptLegacy(plaintext, password, keys);
       const dec = await h.prepare(client, "Dec");
       const start = keys ? 35 : 51;
       await h.send(client, {
         ...(keys ? { cmd: "requestDecKeyPair", privateKey: sodium.to_base64(keys.receiver.privateKey),
-          publicKey: sodium.to_base64(keys.sender.publicKey) }
+          publicKey: sodium.to_base64(keys.sender.publicKey), signature: legacy.subarray(0, 11) }
           : { cmd: "requestDecryption", password, salt: legacy.subarray(11, 27), signature: legacy.subarray(0, 11) }),
         header: legacy.subarray(start - 24, start), operationId: dec.operationId,
       });
@@ -90,7 +91,7 @@ test("authenticates complete files including empty files and exact chunk boundar
   for (const messages of [[new Uint8Array()], [new Uint8Array(1024)], [new Uint8Array(1024), new Uint8Array([7])]]) {
     const f = fixture(messages);
     const file = new Blob([f.header, ...f.chunks]);
-    const result = await decryptFile(sodium, file, f.state(), f.header.length, 1024);
+    const result = await decryptFile(sodium, file, { state: f.state() }, f.header.length, 1024);
     assert.deepEqual(result, messages);
   }
 });
@@ -99,7 +100,7 @@ test("rejects an authenticated prefix with its final chunk removed", async () =>
   const f = fixture([new Uint8Array(1024), new Uint8Array([8])]);
   assert.equal(sodium.crypto_secretstream_xchacha20poly1305_pull(f.state(), f.chunks[0]).tag, 0);
   assert.throws(() => pullChunk(sodium, f.state(), f.chunks[0], true));
-  await assert.rejects(decryptFile(sodium, new Blob([f.header, f.chunks[0]]), f.state(), f.header.length, 1024));
+  await assert.rejects(decryptFile(sodium, new Blob([f.header, f.chunks[0]]), { state: f.state() }, f.header.length, 1024));
 });
 
 test("preserves the existing 64 MiB chunk format across a real boundary", async () => {
@@ -107,7 +108,7 @@ test("preserves the existing 64 MiB chunk format across a real boundary", async 
   first[0] = 7;
   first[first.length - 1] = 9;
   const f = fixture([first, new Uint8Array([11])]);
-  const result = await decryptFile(sodium, new Blob([f.header, ...f.chunks]), f.state(), f.header.length);
+  const result = await decryptFile(sodium, new Blob([f.header, ...f.chunks]), { state: f.state() }, f.header.length);
   assert.equal(result.length, 2);
   assert.equal(result[0].length, first.length);
   assert.equal(result[0][0], 7);
@@ -118,11 +119,11 @@ test("preserves the existing 64 MiB chunk format across a real boundary", async 
 test("rejects early FINAL, trailing data, corrupted ciphertext and partial headers", async () => {
   const f = fixture([new Uint8Array(1024)], [3]);
   assert.throws(() => pullChunk(sodium, f.state(), f.chunks[0], false));
-  await assert.rejects(decryptFile(sodium, new Blob([f.header, f.chunks[0], new Uint8Array([0])]), f.state(), f.header.length, 1024));
+  await assert.rejects(decryptFile(sodium, new Blob([f.header, f.chunks[0], new Uint8Array([0])]), { state: f.state() }, f.header.length, 1024));
   const corrupted = f.chunks[0].slice();
   corrupted[10] ^= 1;
-  await assert.rejects(decryptFile(sodium, new Blob([f.header, corrupted]), f.state(), f.header.length, 1024));
-  await assert.rejects(decryptFile(sodium, new Blob([f.header]), f.state(), f.header.length));
+  await assert.rejects(decryptFile(sodium, new Blob([f.header, corrupted]), { state: f.state() }, f.header.length, 1024));
+  await assert.rejects(decryptFile(sodium, new Blob([f.header]), { state: f.state() }, f.header.length));
 });
 
 test("erases decrypted chunks when a later chunk fails authentication", async () => {
@@ -138,20 +139,20 @@ test("erases decrypted chunks when a later chunk fails authentication", async ()
     },
   };
   await assert.rejects(decryptFile(
-    trackedSodium, new Blob([f.header, f.chunks[0], corrupted]), f.state(), f.header.length, 1024
+    trackedSodium, new Blob([f.header, f.chunks[0], corrupted]), { state: f.state() }, f.header.length, 1024
   ));
   assert.equal(erased.length, 1);
   assert.deepEqual(erased[0], new Uint8Array(1024));
 });
 
-function harness(timeout = 30000) {
+function harness(timeout = 30000, implementation = sodium) {
   const handlers = {};
   const scope = {
     location: { origin: "https://test.invalid" },
     clients: { claim: async () => {} },
     addEventListener: (name, fn) => { handlers[name] = fn; },
   };
-  installWorker(scope, sodium, config, timeout);
+  installWorker(scope, implementation, timeout);
   const client = id => ({ id, messages: [], postMessage(message) { this.messages.push(message); } });
   const send = (client, data) => {
     let task;
@@ -223,7 +224,7 @@ test("errors the download stream and UI on truncated ciphertext", async () => {
   const prefix = sodium.crypto_secretstream_xchacha20poly1305_push(state, new Uint8Array([7]), null, 0);
   await h.send(client, { cmd: "requestDecKeyPair", mode: "derive",
     privateKey: sodium.to_base64(receiver.privateKey), publicKey: sodium.to_base64(sender.publicKey),
-    header, operationId: p.operationId });
+    header, signature: Buffer.from("hTWKbfoikeg"), operationId: p.operationId });
   const body = h.fetch(p.downloadUrl).arrayBuffer();
   const rejected = assert.rejects(body);
   await h.send(client, { cmd: "decryptFirstChunk", chunk: prefix, last: true, operationId: p.operationId });
@@ -276,11 +277,11 @@ test("falls back from an older worker that does not implement the protocol", asy
   try { assert.equal(await promise, false); }
   finally { stop(); }
 
-  for (const version of [1, 2]) {
+  for (const version of [1, 2, 3]) {
     const supported = await new Promise(resolve => watchWorkerProtocol({
       postMessage(data, ports) { ports[0].postMessage({ version }); },
     }, resolve));
-    assert.equal(supported, version === 1);
+    assert.equal(supported, version === 2);
   }
 });
 
@@ -320,7 +321,7 @@ test("worker rejects missing chunks and credentials instead of coercing undefine
   await h.send(client, {
     cmd: "requestDecryption",
     password: "test-password-123",
-    signature: config.encoder.encode(config.sigCodes.v2_symmetric),
+    signature: Buffer.from("zDKO6XYXioc"),
     operationId: missingSalt.operationId,
   });
   assert.equal(client.messages.at(-1).reply, "operationError");
@@ -330,7 +331,7 @@ test("worker rejects missing chunks and credentials instead of coercing undefine
   await h.send(client, {
     cmd: "requestDecryption",
     password: "test-password-123",
-    signature: config.encoder.encode(config.sigCodes.v2_symmetric),
+    signature: Buffer.from("zDKO6XYXioc"),
     salt: new Uint8Array(sodium.crypto_pwhash_SALTBYTES),
     operationId: missingHeader.operationId,
   });
@@ -383,4 +384,106 @@ test("a registration whose failed install was already cleared ends the control w
   const pending = waitForWorkerControl({ serviceWorker }, 1000, async () => registration);
   const result = await Promise.race([pending, new Promise(resolve => setImmediate(() => resolve("still waiting")))]);
   assert.equal(result, false);
+});
+
+test("shared header reader distinguishes exact file versions and rejects mismatched or short headers", async () => {
+  const { bodyOffset, identifyFile, readHeader } = require("../src/utils/fileFormat.ts");
+  for (const [format, magic, offset] of [
+    ["pqc", "Veli-PQC-01", 1155],
+    ["v2_symmetric", "zDKO6XYXioc", 51],
+    ["v2_asymmetric", "hTWKbfoikeg", 35],
+  ]) {
+    const file = new Blob([magic, Buffer.alloc(offset - 11, 5), Buffer.from([42])]);
+    assert.equal(await identifyFile(file), format);
+    assert.equal(bodyOffset[format], offset);
+    const fields = await readHeader(file, format);
+    assert.equal(Buffer.from(fields.signature).toString(), magic);
+    assert.deepEqual(Buffer.from(fields.header), Buffer.alloc(24, 5));
+    assert.equal(fields.encapsulation?.byteLength, offset === 1155 ? 1120 : undefined);
+    assert.equal(fields.salt?.byteLength, offset === 51 ? 16 : undefined);
+    await assert.rejects(readHeader(file.slice(0, offset - 1), format));
+    await assert.rejects(readHeader(file, offset === 51 ? "v2_asymmetric" : "v2_symmetric"));
+    assert.equal(await identifyFile(new Blob(["\uFEFF", file])), null);
+    assert.equal(await identifyFile(file.slice(0, 10)), null);
+  }
+  assert.equal(await identifyFile(new Blob(["Encrypted Using Hat.sh"])), "v1");
+  assert.equal(await identifyFile(new Blob(["unknown"])), null);
+});
+
+test("current worker advertises the protocol required by the page", async () => {
+  const scope = { addEventListener(name, fn) { this[name] = fn; } };
+  installWorker(scope, sodium);
+  const supported = await new Promise(resolve => watchWorkerProtocol({
+    postMessage(data, ports) {
+      scope.message({ data, source: { id: "protocol" }, ports, waitUntil() {} });
+    },
+  }, resolve));
+  assert.equal(supported, true);
+});
+
+test("PQC worker and buffered readers interoperate and reject a bad signature", async () => {
+  const { participants } = require("./helpers/pqc");
+  const { startEncryption, encryptChunk, startDecryption } = require("../src/utils/fileCrypto.ts");
+  const { readHeader } = require("../src/utils/fileFormat.ts");
+  const { encKeys, decKeys } = await participants();
+  const h = harness(), client = h.client("pqc");
+  const plaintext = Buffer.from("cross-path 한글");
+  const enc = await h.prepare(client);
+  await h.send(client, { cmd: "requestEncKeyPair", ...encKeys, operationId: enc.operationId });
+  assert.equal(client.messages.at(-1).reply, "keyPairReady");
+  const body = h.fetch(enc.downloadUrl).arrayBuffer();
+  await h.send(client, { cmd: "asymmetricEncryptFirstChunk", chunk: plaintext, last: true, operationId: enc.operationId });
+  const file = new Blob([await body]);
+  const fields = await readHeader(file, "pqc");
+  const stream = startDecryption(sodium, { method: "publicKey", ...decKeys }, fields);
+  const opened = await decryptFile(sodium, file, stream, 1155);
+  assert.deepEqual(Buffer.concat(opened), plaintext);
+
+  const writer = startEncryption(sodium, { method: "publicKey", ...encKeys });
+  const record = encryptChunk(sodium, writer, plaintext, true);
+  sodium.memzero(writer.signer.key);
+  const header = await readHeader(new Blob([writer.prefix]), "pqc");
+  for (const tampered of [false, true]) {
+    if (tampered) record[record.length - 1] ^= 1;
+    const dec = await h.prepare(client, "Dec");
+    const request = { cmd: "requestDecKeyPair", ...decKeys, ...header };
+    await h.send(client, { ...request, mode: "test", decFileBuff: record });
+    assert.equal(client.messages.at(-1).reply, tampered ? "wrongDecKeyInput" : "readyToDecrypt");
+    await h.send(client, { ...request, operationId: dec.operationId });
+    const result = h.fetch(dec.downloadUrl).arrayBuffer();
+    const outcome = tampered ? assert.rejects(result) : result;
+    await h.send(client, { cmd: "decryptFirstChunk", chunk: record, last: true, operationId: dec.operationId });
+    if (tampered) await outcome;
+    else assert.deepEqual(Buffer.from(await outcome), plaintext);
+    assert.equal(client.messages.at(-1).reply, tampered ? "operationError" : "decryptionFinished");
+  }
+});
+
+test("worker clears the ML-DSA signing key on completion, failure and cancellation", async () => {
+  const { encKeys } = await require("./helpers/pqc").participants();
+  for (const action of ["finish", "fail", "cancel"]) {
+    const erased = [];
+    const h = harness(30000, {
+      ...sodium,
+      memzero(bytes) {
+        if (bytes.length === 4032) erased.push(bytes);
+        sodium.memzero(bytes);
+      },
+    });
+    const client = h.client(action);
+    const { operationId, downloadUrl } = await h.prepare(client);
+    await h.send(client, { cmd: "requestEncKeyPair", ...encKeys, operationId });
+    assert.equal(client.messages.at(-1).reply, "keyPairReady");
+    assert.equal(erased.length, 0);
+    if (action === "finish") {
+      const body = h.fetch(downloadUrl).arrayBuffer();
+      await h.send(client, { cmd: "asymmetricEncryptFirstChunk", chunk: new Uint8Array(), last: true, operationId });
+      assert.equal((await body).byteLength, 4481);
+    } else {
+      await h.send(client, { cmd: action === "cancel" ? "cancelOperation" : "encryptRestOfChunks", operationId });
+      assert.equal(h.fetch(downloadUrl).status, 404);
+    }
+    assert.equal(erased.length, 1);
+    assert.deepEqual(erased[0], new Uint8Array(4032));
+  }
 });

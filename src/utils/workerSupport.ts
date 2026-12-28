@@ -1,3 +1,5 @@
+import { WORKER_PROTOCOL } from "./workerProtocol.ts";
+
 export interface ServiceWorkerControllerLike {
   postMessage(message: unknown, transfer?: Transferable[]): void;
 }
@@ -88,7 +90,7 @@ export function watchWorkerProtocol(
   };
   channel.port1.onmessage = (event: MessageEvent<{ version?: number }>) => {
     stop();
-    onResult(event.data?.version === 1);
+    onResult(event.data?.version === WORKER_PROTOCOL);
   };
   try {
     controller.postMessage({ cmd: "getProtocolVersion" }, [channel.port2]);

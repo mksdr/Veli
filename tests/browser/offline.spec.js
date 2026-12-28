@@ -2,9 +2,9 @@ const { test: base, expect } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const sodium = require('libsodium-wrappers-sumo');
+const { participants } = require('../helpers/pqc');
 const { staticServer } = require('../helpers/staticServer');
-const { selectFile, contents, encrypt, decrypt, password, plaintext } = require('../helpers/browserFiles');
+const { isPassphrase, selectFile, contents, encrypt, decrypt, password, plaintext } = require('../helpers/browserFiles');
 
 // Firefox automation's ephemeral profiles bypass worker control on navigation.
 const test = base.extend({
@@ -165,7 +165,7 @@ for (const controlled of [false, true]) {
     await expect(fileInput).toBeAttached();
     await expect(fileInput).not.toHaveAttribute('multiple', '');
 
-    await page.evaluate(() => window.workerFixture.protocolRequests[0].postMessage({ version: 1 }));
+    await page.evaluate(() => window.workerFixture.protocolRequests[0].postMessage({ version: 2 }));
     await expect(fileInput).toHaveAttribute('multiple', '');
   });
 }
@@ -181,7 +181,7 @@ test('file selection and worker readiness in the same turn preserve the buffered
         if (!listener) return onmessage.set.call(this, listener);
         onmessage.set.call(this, function (event) {
           listener.call(this, event);
-          if (event.data?.version === 1) window.selectFileDuringProtocol?.();
+          if (event.data?.version === 2) window.selectFileDuringProtocol?.();
         });
       },
     });
@@ -201,7 +201,7 @@ test('file selection and worker readiness in the same turn preserve the buffered
       input.files = transfer.files;
       input.dispatchEvent(new Event('change', { bubbles: true }));
     };
-    window.workerFixture.protocolRequests[0].postMessage({ version: 1 });
+    window.workerFixture.protocolRequests[0].postMessage({ version: 2 });
   }, name);
 
   await expect(page.getByText(name, { exact: true })).toBeVisible();
@@ -221,7 +221,7 @@ test('a first claim can arrive before the client sees the worker state change', 
     worker.dispatchEvent(new Event('statechange'));
   });
   await expect.poll(() => page.evaluate(() => window.workerFixture.protocolRequests.length)).toBe(1);
-  await page.evaluate(() => window.workerFixture.protocolRequests[0].postMessage({ version: 1 }));
+  await page.evaluate(() => window.workerFixture.protocolRequests[0].postMessage({ version: 2 }));
   await expect(page.locator('#enc-file')).toHaveAttribute('multiple', '');
 });
 
@@ -281,7 +281,7 @@ test('a slow first precache leaves streaming usable while offline preparation is
     await page.goto('/?tab=encryption&publicKey=' + encodeURIComponent('+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/s='));
     await expect(page.locator('#enc-file')).toHaveAttribute('multiple', '', { timeout: 15000 });
     await expect(page.getByTestId('offline-status')).toHaveAttribute('data-state', 'preparing');
-    await expect(page.getByText("Recipient's public key is loaded, please select a file to encrypt.")).toBeVisible();
+    await expect(page.getByText("A public key was loaded. To encrypt, use a new Veli key and verify its fingerprint.")).toBeVisible();
   } finally {
     resolve(html);
   }
@@ -490,14 +490,7 @@ for (const route of ['/', '/headless/']) {
     test(`offline ${mode} file round trip at ${route}`, async ({ page, context, offlineServer }) => {
       await prepare(page);
       await disconnect(context, offlineServer);
-      await sodium.ready;
-      const sender = sodium.crypto_kx_keypair(), receiver = sodium.crypto_kx_keypair();
-      const encKeys = mode === 'public-key' ? {
-        publicKey: sodium.to_base64(receiver.publicKey), privateKey: sodium.to_base64(sender.privateKey),
-      } : undefined;
-      const decKeys = mode === 'public-key' ? {
-        publicKey: sodium.to_base64(sender.publicKey), privateKey: sodium.to_base64(receiver.privateKey),
-      } : undefined;
+      const { encKeys, decKeys } = mode === 'public-key' ? await participants() : {};
       const encrypted = await encrypt(page, route, encKeys);
       await expect(page.getByRole('heading', { name: 'Your files are encrypted', exact: true })).toBeVisible();
       const panel = await decrypt(page, encrypted, route, decKeys);
@@ -515,7 +508,8 @@ test('offline password generation, Korean, and dark mode survive reload', async 
   await page.getByRole('option', { name: 'Memorable words', exact: true }).click();
   await expect(page.getByRole('listbox', { includeHidden: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Create a password', exact: true }).click();
-  expect((await page.locator('#encrypt-password').inputValue()).split('-')).toHaveLength(5);
+  await expect(page.locator('#encrypt-password')).not.toHaveValue('');
+  expect(isPassphrase(await page.locator('#encrypt-password').inputValue())).toBe(true);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Dark Mode', exact: true }).check();
   await page.getByRole('combobox', { name: 'Language', exact: true }).click();

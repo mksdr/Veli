@@ -4,6 +4,7 @@ const sodium = require("libsodium-wrappers-sumo");
 const { encryptLegacy, decryptLegacy } = require("../helpers/legacyCrypto");
 const plaintext = Buffer.from("Veli browser round trip: 한글 🔐\n");
 
+const { participants } = require("../helpers/pqc");
 const { selectFile, contents, encrypt, decrypt, password } = require("../helpers/browserFiles");
 
 for (const path of ["/", "/headless/"]) {
@@ -71,6 +72,49 @@ test("cancelling a real page exit keeps streaming encryption alive", async ({ pa
   await expect(page.getByRole("heading", { name: "Your files are encrypted", exact: true })).toBeVisible();
 });
 
+test("unmounting buffered encryption stops after the pending read and wipes its plaintext", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Exercise a client-side navigation with a pending file read");
+  await page.addInitScript(() => {
+    ServiceWorkerContainer.prototype.register = async () => {
+      throw new DOMException("Registration denied", "SecurityError");
+    };
+  });
+  await page.goto("/");
+  const panel = page.locator("#simple-tabpanel-0");
+  const input = panel.locator("#enc-file");
+  await expect(input).toHaveJSProperty("multiple", false);
+  await input.evaluate(element => {
+    // Simulate a multi-chunk file without allocating 64 MiB for the first read.
+    const file = new File([], "pending.bin");
+    Object.defineProperty(file, "size", { value: 64 * 1024 * 1024 + 1 });
+    window.reads = 0;
+    file.slice = () => ({
+      async arrayBuffer() {
+        if (++window.reads === 1) await new Promise(resolve => { window.resumeRead = resolve; });
+        window.plaintext = Uint8Array.of(42);
+        return window.plaintext.buffer;
+      },
+    });
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    element.files = transfer.files;
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await panel.getByRole("button", { name: "Set a password", exact: true }).click();
+  const { encKeys } = await participants();
+  await panel.getByRole("button", { name: "Use public keys · Advanced", exact: true }).click();
+  await panel.getByPlaceholder("Enter recipient's public key").fill(encKeys.publicKey);
+  await panel.getByPlaceholder("Enter your private key").fill(encKeys.privateKey);
+  await panel.getByRole("button", { name: "Review encryption", exact: true }).click();
+  await panel.getByRole("button", { name: "Encrypt file", exact: true }).click();
+  await page.waitForFunction(() => !!window.resumeRead);
+  await page.evaluate(() => window.next.router.push("/generate-keys/"));
+  await expect(panel).toHaveCount(0);
+  await page.evaluate(() => window.resumeRead());
+  await page.waitForFunction(() => window.plaintext?.[0] === 0);
+  expect(await page.evaluate(() => window.reads)).toBe(1);
+});
+
 test("blocked storage still loads and encrypts", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(window, "localStorage", {
     get() { throw new DOMException("Blocked", "SecurityError"); },
@@ -81,17 +125,17 @@ test("blocked storage still loads and encrypts", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("public-key file round trip", async ({ page }) => {
-  await sodium.ready;
-  const sender = sodium.crypto_kx_keypair(), receiver = sodium.crypto_kx_keypair();
-  const encrypted = await encrypt(page, "/", {
-    publicKey: sodium.to_base64(receiver.publicKey), privateKey: sodium.to_base64(sender.privateKey),
-  });
-  expect(encrypted.subarray(0, 11).toString()).toBe("hTWKbfoikeg");
-  expect(await decryptLegacy(encrypted, password, { sender, receiver })).toEqual(plaintext);
-  const panel = await decrypt(page, encrypted, "/", {
-    publicKey: sodium.to_base64(sender.publicKey), privateKey: sodium.to_base64(receiver.privateKey),
-  });
+test("signed PQC file round trip", async ({ page, browserName }) => {
+  const { encKeys, decKeys } = await participants();
+  const encrypted = await encrypt(page, "/", encKeys, { streaming: browserName === "chromium" });
+  expect(encrypted.subarray(0, 11).toString()).toBe("Veli-PQC-01");
+  expect(encrypted.length).toBe(1155 + plaintext.length + 17 + 3309);
+  await expect(page.getByRole("heading", { name: "Your files are encrypted", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Share your public key", exact: true }).click();
+  const keyDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download Public Key", exact: true }).click();
+  expect((await contents(await keyDownload)).toString()).toBe(decKeys.publicKey);
+  const panel = await decrypt(page, encrypted, "/", decKeys);
   const download = page.waitForEvent("download");
   const streamButton = panel.getByRole("button", { name: "Decrypt & download", exact: true });
   if (await streamButton.isVisible()) await streamButton.click();
@@ -120,17 +164,16 @@ for (const mode of ["buffered", "streaming"]) {
     const publicKey = panel.getByPlaceholder("Enter recipient's public key");
     const privateKey = panel.getByPlaceholder("Enter your private key");
     const review = panel.getByRole("button", { name: "Review encryption", exact: true });
-    const keyError = panel.getByRole("alert").filter({ hasText: "Could not use these keys. Check both complete keys, then try again." });
+    const keyError = panel.getByRole("alert").filter({ hasText: "Could not verify the keys or file." });
     await publicKey.fill("invalid!");
     await privateKey.fill("invalid!");
     await review.click();
     await expect(keyError).toBeVisible();
 
     await sodium.ready;
-    const sender = sodium.crypto_kx_keypair();
-    const recipient = sodium.crypto_kx_keypair();
-    await publicKey.fill(sodium.to_base64(recipient.publicKey));
-    await privateKey.fill(sodium.to_base64(sender.privateKey));
+    const { encKeys } = await participants();
+    await publicKey.fill(encKeys.publicKey);
+    await privateKey.fill(encKeys.privateKey);
     await review.click();
     await expect(panel.getByRole("heading", { name: "Ready to protect your files?", exact: true })).toBeVisible();
     await expect(keyError).toBeHidden();
